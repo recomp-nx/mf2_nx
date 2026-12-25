@@ -142,6 +142,7 @@ Unpack them, then copy from tools `make_dlc_languages.py` and paste it next to D
 - FFmpeg, fmt, spdlog, toml++, inja, nlohmann/json, CLI11, SIMDe, libmspack, o1heap, xxHash, zstd, stb, utfcpp,
   tiny-AES-c, aes_128, smol-v, volk, Vulkan-Headers, VulkanMemoryAllocator
 - devkitPro's devkitA64, libnx and deko3d (not in this repository)
+- Some parts of code are based on [PhysX](https://github.com/NVIDIA-Omniverse/PhysX)
 
 Each keeps its own licence in its folder.
 
