@@ -1,0 +1,90 @@
+# Hand-written fixes for Mafia2LoaderLib.xex; each needs its evidence. Addresses from the patched image (the title update).
+# mf2_nx (2026-12-13): empty for the first codegen run (it dumps the patched images the addresses come from).
+
+# mf2_nx (2026-12-17): rlwinm / rlwimi with an immediate shift and a mask that does not wrap as the plain shift /
+# bit-field operation (the four sibling ports have it for their code; here only the boot exe had it: each module reads
+# its own section of the manifest, and the option was in [entrypoint] only). Game-independent: FNXF XIII 2026-10-25,
+# sdk/tests/rotate_word_test.cpp, every shift and mask, 0 differences.
+rotate_word_shifts = true
+
+# mf2_nx (2026-12-13): the CRT's setjmp / longjmp (LIBCMT of XDK 9328, FF XIII's: 0x82A23B80 / 0x82A23860, the
+# same code: a masked match of their first 24 instructions, and tools/match_functions.py "unique", sizes 716 / 788).
+setjmp_address  = 0x83296E60
+longjmp_address = 0x83296A20
+
+[functions]
+# mf2_nx (2026-12-13): "this"-adjusting thunks without .pdata (addi r3,r3,+-N; b <method>): 0x83259840 branches into
+# 0x83259838, which no function claimed (codegen: "b 0x83259838 from 0x83259844 - target not in any function").
+"0x83259838" = { }
+
+# mf2_nx (2026-12-13): code in no function (the gap audit: every byte of the module by the functions that own it). Each address is
+# unreachable from the function before it (from its start and every label the generator wrote in it, following the
+# branches), outside that function's .pdata range, and every word up to the next function is an instruction;
+# split after each blr / bctr / b. Most are leaf methods and thunks only a vtable names (no .pdata, no direct
+# caller): a virtual call to one found no function. "empty function": a lone blr between two functions.
+"0x83098D0C" = { }  # in no function (after sub_83098CD0, unreachable from it): an empty function (blr); no data word names it
+"0x830C2500" = { }  # in no function (after sub_830C24F8, unreachable from it): code; no data word names it
+"0x830C2580" = { }  # in no function (after sub_830C2578, unreachable from it): code; no data word names it
+"0x830F1BBC" = { }  # in no function (after sub_830F1BA0, unreachable from it): an empty function (blr); no data word names it
+"0x830F2DAC" = { }  # in no function (after sub_830F2D80, unreachable from it): an empty function (blr); no data word names it
+"0x830F5AC8" = { }  # in no function (after sub_830F5AA8, unreachable from it): an empty function (blr); no data word names it
+"0x830F7B88" = { }  # in no function (after sub_830F7B68, unreachable from it): code; named by a data word
+"0x830F9AC0" = { }  # in no function (after sub_830F9AA8, unreachable from it): an empty function (blr); no data word names it
+"0x830F9D08" = { }  # in no function (after sub_830F9CF8, unreachable from it): code; named by a data word
+"0x83115CD8" = { }  # in no function (after sub_83115CA0, unreachable from it): an empty function (blr); no data word names it
+"0x83116308" = { }  # in no function (after sub_831162D0, unreachable from it): an empty function (blr); no data word names it
+"0x831191A0" = { }  # in no function (after sub_83119190, unreachable from it): code; named by a data word
+"0x83120950" = { }  # in no function (after sub_83120938, unreachable from it): code; named by a data word
+"0x83120968" = { }  # in no function (after sub_83120938, unreachable from it): code; named by a data word
+"0x83120988" = { }  # in no function (after sub_83120970, unreachable from it): code; named by a data word
+"0x83120B20" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120B40" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120B60" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120B80" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120BA0" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120BC0" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120BE0" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120C00" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120C20" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x83120C40" = { }  # in no function (after sub_83120B00, unreachable from it): code; named by a data word
+"0x831224B8" = { }  # in no function (after sub_831224A8, unreachable from it): a vtable thunk (lwz r11,0(r3); lwz r10,X(r11); mtctr r10; bctr); no data word names it
+"0x83122778" = { }  # in no function (after sub_83122750, unreachable from it): an empty function (blr); no data word names it
+"0x831227A8" = { }  # in no function (after sub_83122780, unreachable from it): an empty function (blr); no data word names it
+"0x83127CB8" = { }  # in no function (after sub_83127CA0, unreachable from it): code; named by a data word
+"0x831ABD94" = { }  # in no function (after sub_831ABD60, unreachable from it): an empty function (blr); no data word names it
+"0x8323C23C" = { }  # in no function (after sub_8323C228, unreachable from it): an empty function (blr); no data word names it
+"0x8325B854" = { }  # in no function (after sub_8325B830, unreachable from it): an empty function (blr); no data word names it
+"0x8325B878" = { }  # in no function (after sub_8325B858, unreachable from it): an empty function (blr); no data word names it
+"0x8325B8A0" = { }  # in no function (after sub_8325B880, unreachable from it): an empty function (blr); no data word names it
+"0x8325B8C8" = { }  # in no function (after sub_8325B8A8, unreachable from it): an empty function (blr); no data word names it
+"0x8325CEB0" = { }  # in no function (after sub_8325CEA8, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x8325CEB8" = { }  # in no function (after sub_8325CEA8, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x8325CEC0" = { }  # in no function (after sub_8325CEA8, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x8325CEC8" = { }  # in no function (after sub_8325CEA8, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x8325CED0" = { }  # in no function (after sub_8325CEA8, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x8325CEE0" = { }  # in no function (after sub_8325CED8, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261480" = { }  # in no function (after sub_83261478, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261488" = { }  # in no function (after sub_83261478, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261498" = { }  # in no function (after sub_83261490, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x832614A0" = { }  # in no function (after sub_83261490, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x832614A8" = { }  # in no function (after sub_83261490, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x832614B0" = { }  # in no function (after sub_83261490, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261728" = { }  # in no function (after sub_83261720, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261730" = { }  # in no function (after sub_83261720, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261738" = { }  # in no function (after sub_83261720, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261748" = { }  # in no function (after sub_83261740, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261750" = { }  # in no function (after sub_83261740, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x83261870" = { }  # in no function (after sub_83261850, unreachable from it): an empty function (blr); no data word names it
+"0x83261898" = { }  # in no function (after sub_83261878, unreachable from it): an empty function (blr); no data word names it
+"0x832618C0" = { }  # in no function (after sub_832618A0, unreachable from it): an empty function (blr); no data word names it
+"0x83261D90" = { }  # in no function (after sub_83261D78, unreachable from it): code; named by a data word
+"0x83262948" = { }  # in no function (after sub_83262940, unreachable from it): a this-adjust thunk (addi r3,r3,-16; b); named by a data word
+"0x832636B8" = { }  # in no function (after sub_832636B0, unreachable from it): a this-adjust thunk (addi r3,r3,-32; b); named by a data word
+"0x83266438" = { }  # in no function (after sub_83266380, unreachable from it): code; named by a data word
+"0x83272E80" = { }  # in no function (after sub_83272E70, unreachable from it): a this-adjust thunk (addi r3,r3,-4; b); named by a data word
+"0x8328AE88" = { }  # in no function (after sub_8328AE30, unreachable from it): an empty function (blr); no data word names it
+"0x8328AEE8" = { }  # in no function (after sub_8328AE90, unreachable from it): an empty function (blr); no data word names it
+"0x8328B1D8" = { }  # in no function (after sub_8328B1A8, unreachable from it): an empty function (blr); no data word names it
+"0x8328B294" = { }  # in no function (after sub_8328B228, unreachable from it): an empty function (blr); no data word names it
+"0x83294840" = { }  # in no function (after sub_83294818, unreachable from it): an empty function (blr); no data word names it
+"0x83294870" = { }  # in no function (after sub_83294848, unreachable from it): an empty function (blr); no data word names it

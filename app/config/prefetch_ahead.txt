@@ -1,0 +1,64 @@
+# mf2_nx (2026-12-20): prefetch rules for tools/prefetch_ahead.py, a line a rule:
+#   <guest address of a load> lines|ahead|array <numbers>   # <the load's instruction> in <function> ...: <share>
+# Found by the base's tools/prefetch_tune.py (miss_replay.exe, the Switch's caches) on two Xenia recordings of the
+# release game (memtrace: driving through the city, then on foot; learned on the first, judged on the second):
+# 51 rules, 3.49 % of the model's cycles gone on the second. The share after each rule: how much more the second
+# recording's cycles are without it. The instruction after # is checked against the generated code's note at the
+# address: a rule whose note differs is not put in (named at the end of the run).
+#   lines O ...      the lines at these offsets of the pointer the load fetched
+#   ahead O          the line O bytes from the load's own address (a walk through memory)
+#   array S O ...    the pointer S bytes further on in the array the load reads (the same 4 KB page only), its lines
+# An offset with f behind it: into the L2 only. ", for <instruction>": the load the rule's lines are for, further on.
+88949B74 lines 0 40 324 368 192 124                  # lwz r11,104(r31) in sub_88949A78: +0.28 %
+885DF048 lines 8 80                                  # lwz r10,-200(r1) in sub_885DEE90: +0.22 %
+881780F0 ahead 64                                    # lwz r9,0(r11) in sub_88178030: +0.16 %
+8895ADC0 ahead 256f                                  # lfs f9,32(r4) in sub_8895A9F8: +0.16 %
+88E83B64 array 4 8 392 240 284 108 460 336           # lwz r11,0(r26) in sub_88E83A88: +0.12 %
+88E805A4 array 8 284 348 380 0f 68f 172f 184f 108f   # lwz r30,0(r27) in sub_88E801A8: +0.11 %
+885DF038 lines 8f 72f                                # lwz r10,-204(r1) in sub_885DEE90: +0.11 %
+88949EBC lines 60 100 376 252                        # lwz r22,0(r22) in sub_88949A78: +0.11 %
+885A7404 lines 208 276 320 488 84 124                # lwz r31,0(r6) in sub_885A7318: +0.09 %
+885F272C array -4 8 32 112 224 404 452               # lwz r29,-4(r11) in sub_885F26F0: +0.09 %
+88F6BBF8 lines 28 80                                 # lwz r3,64(r31) in sub_88F6B988: +0.07 %
+885F2818 lines 0 32                                  # lwz r11,36(r3) in sub_885F26F0: +0.06 %
+8847A8D0 lines 1552 1192f 2392f 2612f 2148f 2832f    # lwz r11,0(r30) in sub_8847A210: +0.06 %
+88949B20 lines 104                                   # lwz r22,40(r30) in sub_88949A78: +0.05 %
+886148A4 lines 136 184 4                             # lwz r31,100(r30) in sub_886147B8: +0.05 %
+88179B30 array 28 100 136 12                         # lwz r4,0(r31) in sub_88179AD0: +0.05 %
+886D86B4 lines 92 140f 160f                          # lwz r30,4(r11) in sub_886D81C0: +0.05 %
+885E2A28 array 4 0                                   # lwz r3,0(r29) in sub_885E29C0: +0.05 %
+8856519C array 12 0 32 156 748 1024f                 # lwzx r3,r10,r30 in sub_885650D8: +0.05 %
+88AC7D84 array 4 0 360 384 264                       # lwz r3,0(r31) in sub_88AC7C18: +0.05 %
+88604BA0 array 8 4                                   # lwz r30,0(r26) in sub_88604B38, for lwz r3,4(r30): +0.05 %
+88FEE304 ahead -64                                   # lwz r11,28(r11) in sub_88FEE278: +0.04 %
+88F70900 lines 378 52 316 80 200 240                 # lwz r3,8(r31) in sub_88F707B8: +0.04 %
+881780E4 ahead -128                                  # lwzx r11,r11,r24 in sub_88178030: +0.04 %
+885DFCB8 array 24 144                                # lwz r3,-8(r31) in sub_885DFC20, for lwz r11,144(r31): +0.04 %
+885F27DC lines 0 32 108                              # lwz r8,32(r3) in sub_885F26F0: +0.04 %
+885F27DC ahead -128                                  # lwz r8,32(r3) in sub_885F26F0: +0.04 %
+885E2A2C ahead -64                                   # lwz r11,0(r3) in sub_885E29C0: +0.03 %
+885DE6CC ahead -64                                   # lwz r11,8(r29) in sub_885DE5E8: +0.03 %
+88613E14 lines 136 4                                 # lwz r30,108(r31) in sub_88613D68: +0.03 %
+88164704 lines 16f 64f 112f 160f 192f                # lwzx r8,r9,r11 in sub_88164620: +0.02 %
+881678BC ahead 64                                    # lwz r11,16(r30) in sub_88167878: +0.02 %
+881674A8 lines 0 56                                  # lwz r10,16(r11) in sub_88167488: +0.02 %
+88774F10 ahead 64                                    # lwz r7,0(r11) in sub_88774ED8: +0.02 %
+885A73A0 array 24 6                                  # lwz r21,4(r3) in sub_885A7318: +0.02 %
+882D24D8 array 8 0 88                                # lwzx r31,r11,r27 in sub_882D1FF8: +0.02 %
+# Left out: in functions MF2 replaces on the Switch (REX_FUNC in app/src; their prefetches are the natives' own):
+#- 88174F08 array 8 98 36 148 184                       # lwzx r29,r11,r10 in sub_88174D98: +0.17 %
+#- 88164F14 lines 98 48 0 192                           # lwz r3,12(r29) in sub_88164CC8: +0.17 %
+#- 88954794 ahead -64f                                  # lfsx f10,r9,r8 in sub_88953DA8: +0.14 %
+#- 88954650 ahead -64f                                  # lfsx f0,r10,r9 in sub_88953DA8: +0.14 %
+#- 88954B30 ahead -64                                   # lfsx f9,r9,r8 in sub_88953DA8: +0.06 %
+#- 88930780 ahead 128                                   # lfs f13,4(r10) in sub_88930660: +0.06 %
+#- 88930744 lines 224                                   # lwz r6,0(r25) in sub_88930660: +0.04 %
+#- 88164D88 ahead 64                                    # lwz r4,48(r30) in sub_88164CC8: +0.03 %
+#- 881676F0 ahead -64                                   # lwz r11,0(r31) in sub_881676A0: +0.03 %
+#- 88165B80 ahead -64                                   # lwz r8,0(r9) in sub_88165928: +0.01 %
+#- 88165B68 ahead 64                                    # lwzx r6,r11,r7 in sub_88165928: +0.01 %
+# Left out: under 0.02 % on the second recording:
+#- 88F7A31C array 52 40                                 # lwz r3,16(r31) in sub_88F7A228: +0.01 %
+#- 88949B74 ahead -256f                                 # lwz r11,104(r31) in sub_88949A78: +0.01 %
+#- 881674A8 ahead 64                                    # lwz r10,16(r11) in sub_88167488: +0.00 %
+#- 88133D6C array 16 148                                # lwzx r11,r25,r11 in sub_88133D10, for lwz r11,8(r29): +0.00 %

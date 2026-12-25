@@ -1,0 +1,8 @@
+assets/*
+!assets/PUT_XEX_FILES_HERE.txt
+generated/default/
+generated/loaderlib/
+generated/release/
+cache/
+codegen.log
+diag_backup/
