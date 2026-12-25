@@ -33,7 +33,7 @@ Additional improvements:
 
 ## Performance
 
-Bad. OC of CPU is obligatory first of all. In first driving scene game heaviest recorded drop was 24 FPS with 1963/768/2133 profile. To save on CPU work port uses a trick that skips jobs related to rendering models that take less than 16 pixels wide. Difference is barely visible.
+Bad. OC of CPU is obligatory first of all. In first driving scene game heaviest recorded drop was 23 FPS with 1963/768/2133 profile with archives repacked via boot menu.
 
 ## Required game files
 
