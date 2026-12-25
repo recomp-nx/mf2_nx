@@ -82,7 +82,7 @@ On the SD card, into `/switch/mf2_nx/assets`:
   - For Russian, copy from `tools` folder `make_sds_ru.py`, paste it next to folders `sds`, `sds_cz` and `sds_pl` in unpacked disc, run it, then copy generated `sds_ru` to `assets` folder
 2. Copy `default.xexp`, `Mafia2LoaderLib.xexp` and `Mafia2_ReleaseDLL.xexp` from the title update.
 
-The first start compiles the game's shaders on the console (it takes above 20 minutes). Shaders that game needs in addition are compiled while playing and are ready at the next start.
+The first start compiles the game's shaders on the console (~6500 + shader variants, it takes above 20 minutes). Shaders that game needs in addition are compiled while playing and are ready at the next start.
 
 "Check game files" in Debug settings of the settings menu compares the files in `assets` with a list from a correct copy (`mf2_hashes.txt`). Do it before deleting original archives (below), because deleted ones are shown as missing.
 
