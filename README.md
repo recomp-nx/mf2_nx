@@ -9,7 +9,7 @@ If you want to contribute, you can send me `mf2_variants.txt`, `mf2_uam_paths.tx
 
 A settings menu at the first start (smash A button after launching homebrew to show it again), with separate graphics settings for handheld and docked:
 
-- Language: every language your game files have. English, German and Italian from the required release, French, Spanish, Polish, Czech, Russian can be added from other releases.
+- Language: every language your game files have. Required disc may have one of two language sets: `English, German and Italian` or `English, French, Spanish`. Polish, Czech, Russian can be added from other release.
 - Frame interval: 1 to 4 display refreshes a frame (2, the default, is 30 FPS; 1 is 60 FPS at 60 Hz)
 - Resolution of the 3D scene: 1024x576, 1280x720 (the game's own, the default), 1600x900, 1920x1080
 - Dynamic resolution (the default: down to 50% of the resolution)
