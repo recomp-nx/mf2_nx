@@ -125,6 +125,7 @@ class Mf2App : public rex::ReXApp {
     mf2::LayoutsInit();
     mf2::SwitchButtonsInit();  // mf2 (2026-10-25): the controller picture
     mf2::TextureSourcesInit();
+    rex::QuietUnlessAsked();  // mf2_nx (2026-12-26, the user): the menu's logging options are set by now
   }
 
 #if MF2_RENUT_RENDERER

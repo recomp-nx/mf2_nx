@@ -793,6 +793,40 @@ void SetRootLevel(LogCategoryId root, spdlog::level::level_enum level) {
   }
 }
 
+namespace {
+
+// An option that asks for lines in the log (by its name: the options are defined all over the app and the SDK).
+bool AsksForLog(std::string_view name) {
+  if (name == "log_level")
+    return true;
+  // How the log is written, not what
+  if (name.starts_with("log_file") || name.starts_with("log_max") || name.starts_with("log_async") ||
+      name.starts_with("log_flush"))
+    return false;
+  for (std::string_view part : {"diag", "verify", "profil", "_dump", "dump_", "trace"})
+    if (name.find(part) != std::string_view::npos)
+      return true;
+  return name.starts_with("log_") || name.ends_with("_log") || name.find("_log_") != std::string_view::npos;
+}
+
+}  // namespace
+
+void QuietUnlessAsked() {
+  for (const std::string& name : rex::cvar::ListModifiedFlags()) {
+    if (!AsksForLog(name) || rex::cvar::GetFlagSource(name) == rex::cvar::Source::kDefault)
+      continue;
+    const std::string value = rex::cvar::GetFlagByName(name);
+    if (value == "false" || value == "0" || value.empty())  // turned off
+      continue;
+    REXLOG_INFO("[log] everything is logged: {} = {}", name, value);
+    return;
+  }
+  REXLOG_INFO("[log] no logging option is on: only warnings and errors from here on");
+  std::lock_guard lock(g_mutex);
+  g_config.default_level = spdlog::level::warn;  // loggers made later
+  SetAllLevels(spdlog::level::warn);
+}
+
 void RegisterLogLevelCallback() {
   rex::cvar::RegisterChangeCallback("log_level", [](std::string_view, std::string_view value) {
     if (auto level = ParseLogLevel(std::string(value))) {

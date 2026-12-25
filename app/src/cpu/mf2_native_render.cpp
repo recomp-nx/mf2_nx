@@ -2004,6 +2004,10 @@ uint32_t SmallCullList(uint8_t *base, uint32_t view, uint32_t list, uint32_t cou
   SmallCull &c = g_small_cull;
   const float cx = LdF32(base, view + 72), cy = LdF32(base, view + 76), cz = LdF32(base, view + 80);
   const float k = 576.0f * 2.0f / float(pixels);  // culled when k * r < d
+  static const bool logged = [] {  // SmallCullFrame's line, all that reads the sizes
+    auto *logger = ::rex::GetLoggerRaw(::rex::log::core());
+    return logger && logger->should_log(spdlog::level::info);
+  }();
   c.saved.resize(count);
   uint32_t kept = 0;
   for (uint32_t i = 0; i < count; ++i) {
@@ -2019,7 +2023,7 @@ uint32_t SmallCullList(uint8_t *base, uint32_t view, uint32_t list, uint32_t cou
         const float r2 = hx * hx + hy * hy + hz * hz, d2 = dx * dx + dy * dy + dz * dz;
         cull = k * k * r2 < d2;  // finite and positive both sides: a NaN box fails the min <= max test
         // The size in pixels: 2 * 576 * r / d; under 4 * 2^b when (1152 / (4 * 2^b))^2 r2 < d2.
-        for (int b = 0; b < 6; ++b) {
+        for (int b = 0; logged && b < 6; ++b) {
           const float kb = 1152.0f / float(4 << b);
           if (kb * kb * r2 < d2)
             ++c.under[b];

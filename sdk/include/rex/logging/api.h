@@ -158,6 +158,13 @@ void SetCategoryLevel(LogCategoryId category, spdlog::level::level_enum level);
 void SetAllLevels(spdlog::level::level_enum level);
 
 /**
+ * From here on only warnings and errors, unless some logging was asked for: log_diagnostics, log_level, log_verbose or any
+ * other option for logging, diagnostics, profiling or dumps that is not at its default. Call it when the start-up is over.
+ * One place for every info line, so that a new one needs no check of its own to stay out of a normal run's log.
+ */
+void QuietUnlessAsked();
+
+/**
  * Register a CVAR change callback for the "log_level" CVAR.
  * Call this after InitLogging() to enable runtime level changes.
  */
