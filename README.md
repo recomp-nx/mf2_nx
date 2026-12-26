@@ -38,7 +38,7 @@ Bad. OC of CPU is obligatory first of all. In first driving scene game heaviest 
 
 ## Required game files
 
-The Xbox 360 release with Title ID `545407E6` and Media ID `03DFE3C7` (English, German, Italian or English, French, Spanish - both are compatible), and its title update: the port is made for the updated game and does not work without it.
+The Xbox 360 release with Title ID `545407E6` and Media ID `03DFE3C7` (English, German, Italian or English, French, Spanish - both are compatible), and its Title update 4: the port is made for the updated game and does not work without it.
 
 Skip to "Game data" section if you downloaded NRO from Releases.
 
