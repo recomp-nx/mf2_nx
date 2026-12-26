@@ -1,0 +1,70 @@
+# The game (Xbox 360): Mafia II, the EN-DE-IT release (title 545407E6, version 0.0.0.2, XDK 2.0.9328: the XDK FF XIII was
+# built with), and its title update. Three modules, all at fixed bases:
+#   default.xex            "Mafia2Boot.exe"          0x82000000 (0xA0000): the boot executable; it loads the other two
+#                                                    by name (game:\Mafia2LoaderLib.xex, game:\Mafia2_ReleaseDLL.xex)
+#   Mafia2LoaderLib.xex    "Mafia2LoaderLib.dll"     0x83000000 (0x390000): D3D9, XUI, XAudio2 ...
+#   Mafia2_ReleaseDLL.xex  "Mafia2_ReleaseDLL.dll"   0x88000000 (0x1170000): the game (D3D9 of its own as well)
+# Each imports only xam.xex and xboxkrnl.exe. The game's files are not part of this project: put the three .xex from the
+# disc and the title update's three .xexp in app/assets/. rexglue's loader (sdk/src/system/user_module.cpp) applies
+# "<xex>p" when it loads an xex, for the code generator as at run time, so the code is generated from the updated
+# game: every address in the overrides and the hooks must come from the patched images (the codegen dumps them,
+# REXGLUE_DUMP_IMAGE in build_switch.py), not from the disc's.
+# mf2_nx (2026-12-13): made from FNXF XIII-LR's manifest. The register-locals options (non_volatile / cr / ctr / xer /
+# reserved / non_argument_as_local) are OFF until audited on this game's code, as another port did: their keep
+# lists are per game.
+[project]
+name = "mf2"
+sdk_version = "0.10.0"
+game_root = "assets"
+
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated/default"
+includes = ["overrides.toml"]
+# Each function in its own file (generated/default/mf2_recomp_<address>.cpp): a function's file and lines stay
+# the same when others change, which keeps a GCC profile (PGO) valid for it. build_switch.py --batched turns it off.
+one_function_per_file = true
+# fctid / fctidz / fctiw through rex::ppc (diet_ops.h): PowerPC's rounding (FPSCR.RN, to nearest even), not simde's
+# away from zero. Game-independent (FNXF XIII, 2026-10-23: checked against qemu-ppc fctiw).
+fcti_inline = true
+# rlwinm / rlwimi with an immediate shift and a mask that does not wrap as the plain shift / bit-field operation.
+# Game-independent (FNXF XIII, 2026-10-25: sdk/tests/rotate_word_test.cpp, every shift and mask, 0 differences).
+rotate_word_shifts = true
+fp_origin_log = false
+
+[[modules]]
+file_path = "assets/Mafia2LoaderLib.xex"
+out_directory_path = "generated/loaderlib"
+guest_path = "Mafia2LoaderLib.xex"
+includes = ["overrides_loaderlib.toml"]
+
+[[modules]]
+file_path = "assets/Mafia2_ReleaseDLL.xex"
+out_directory_path = "generated/release"
+guest_path = "Mafia2_ReleaseDLL.xex"
+includes = ["overrides_release.toml"]
+# mf2_nx (2026-12-17): the register-locals options the four sibling ports run with, for the game's module only (the
+# other two as before): r14-r31, f14-f31, cr0-cr7, ctr, xer, the reservation and (non_argument_as_local) r0, r2, r11,
+# r12, f0, v32-v63 as C++ locals. The first try (2026-12-14: without the last two, measured in a GPU-bound menu) was
+# taken back; this one is measured where the game's own code sets the frame. Audits on this
+# module's code as generated without them:
+#  - tools/non_argument_audit.py --noreturn=88DF81C8 (_CxxThrowException): ENTRY 291 (218 save / restore helpers, the
+#    SEH funclets' r12, the stack probe sub_88D96744, a carry form of r11 with itself), RET 18 (14 carry forms of r11
+#    with itself; r11 from sub_885471D8 and sub_88DA88B8, f0 from sub_889A9DF8), HANDOVER 0: every function named
+#    (ENTRY's, and RET's callers and callees) is in non_argument_as_local_keep (97).
+#  - tools/read_before_write.py with the non-volatiles spelled as locals: the CRT's funclets (the generator keeps them
+#    in ctx itself: share_registers), setjmp (replaced by the generator), mfcr after fcmpu with only cr6's bits used
+#    (sub_88719500), a register's carry form or xor with itself; sub_88DFAC24 (overrides_release.toml).
+#  - lwarx / stwcx.: 133 functions, each pair in one function. --kill-calls: xer 0; ctr: sub_88FD2BA0 (a counted
+#    loop around an indirect call the compiler made itself: a local keeps the count); cr: sub_88719500 and setjmp.
+# non_volatile_as_local_exclude: sub_8905B540 (the movie player's wait for the next frame) keeps r14-r31 in ctx:
+# app/src/cpu/mf2_movie_wait.cpp reads its r30 / r31 from the hook of the clock it calls.
+non_volatile_as_local = true
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+non_volatile_as_local_keep = ["v14-v31", "v64-v127"]
+non_volatile_as_local_exclude = [[0x8905B540, 0x8905B544]]
+non_argument_as_local = true
+non_argument_as_local_keep = [0x881692B8, 0x881A5320, 0x881A7780, 0x881E12B8, 0x881E18D0, 0x881E6B50, 0x88281D10, 0x88295700, 0x88333310, 0x88342260, 0x88369D60, 0x885471D8, 0x885472C0, 0x885C6178, 0x886E0880, 0x8872EAD0, 0x887360D8, 0x889A9DF8, 0x889AA640, 0x889EECB8, 0x88AB4C10, 0x88D927CC, 0x88D927F4, 0x88D92AC4, 0x88D92AEC, 0x88D93388, 0x88D933A8, 0x88D9478C, 0x88D947AC, 0x88D96744, 0x88D96B20, 0x88D974F8, 0x88D97518, 0x88D97878, 0x88D97898, 0x88D979F0, 0x88D97A10, 0x88D98520, 0x88D98540, 0x88D98AC8, 0x88D98AE8, 0x88D98CAC, 0x88D98CCC, 0x88D994A4, 0x88D994C4, 0x88D99C84, 0x88D99CA4, 0x88D99F40, 0x88D99F6C, 0x88D9A074, 0x88D9A094, 0x88D9A238, 0x88D9A458, 0x88D9A478, 0x88D9AFE0, 0x88D9B000, 0x88DA0C74, 0x88DA0C94, 0x88DA10D0, 0x88DA10F0, 0x88DA2C6C, 0x88DA2C8C, 0x88DA4134, 0x88DA4154, 0x88DA454C, 0x88DA456C, 0x88DA47A0, 0x88DA47C0, 0x88DA493C, 0x88DA495C, 0x88DA728C, 0x88DA72AC, 0x88DA87F0, 0x88DA88B8, 0x88DA91C0, 0x88DA91E0, 0x88DAA554, 0x88DAA5D4, 0x88DAA64C, 0x88DAAB34, 0x88DAACFC, 0x88DAAD94, 0x88DAADBC, 0x88DAAEF4, 0x88DAAF1C, 0x88DF816C, 0x88DF818C, 0x88DF85B0, 0x88DF8BE4, 0x88DF8C04, 0x88DF9634, 0x88DF9654, 0x88DF97E4, 0x88DF9804, 0x88DF9E20, 0x88FB0FE0, 0x88FE1280]

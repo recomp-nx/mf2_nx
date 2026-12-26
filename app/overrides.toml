@@ -1,0 +1,4 @@
+# Hand-written fixes for default.xex (Mafia2Boot.exe); each needs its evidence. Addresses from the patched image (the title update).
+# mf2_nx (2026-12-13): empty for the first codegen run (it dumps the patched images the addresses come from).
+
+[functions]
