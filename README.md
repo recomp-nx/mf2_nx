@@ -28,9 +28,7 @@ Additional improvements:
 - Removed "Downloadable content" from main menu
 
 ## Known bugs
-- At certain angles mirrors can show stray texture
-- Ambient occlusion at certain dynamic resolutions can be rendered wrongly
-- Sometimes point that is supposed to highlight which d-pad button to use is rendered at incorrect position
+- None
 
 ## Performance
 
