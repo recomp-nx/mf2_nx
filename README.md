@@ -119,7 +119,7 @@ Unpack them, then copy from tools `make_dlc_languages.py` and paste it next to D
 1. Build with `build_switch_batched.bat`, start it on the console and let the shader pre-pass finish.
 2. Finish first chapter.
 3. Build with `pgo_generate_switch_batched.bat` and start `mf2_nx_pgo.nro` on the console.
-4. Play second chapter until you start driving yourself, drive for 30 seconds and exit game. Skip prerendered videos and every real time cutscene except for first one.
+4. Play second chapter until you start driving yourself, drive to the designated point and exit game. Skip prerendered videos and every real time cutscene except for first one.
 5. Copy the `run_*.fxpg` files from the SD card's `/switch/mf2_nx/pgo` to `pgo/` in the project's root.
 6. Build with `pgo_use_switch_o3_lto_batched.bat`. The final NRO is `out/mf2_nx/mf2_nx_o3_lto.nro`.
 
