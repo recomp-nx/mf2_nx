@@ -192,13 +192,13 @@ def main():
     buf = io.BytesIO()
     tex.save(buf, 'PNG', optimize=True)
     png = buf.getvalue()
+    png_path = os.path.splitext(args[0])[0] + '.png'  # the include's #embed
+    with open(png_path, 'wb') as f:
+        f.write(png)
     lines = ['// mf2_nx (2026-12-14): made by tools/switch_controller.py from tools/switch_controller/pro_controller.png',
              '// (the user\'s picture of a Switch Pro Controller). Do not edit.',
              'constexpr uint32_t kControllerTexSize = %d;' % TEX,
-             'constexpr uint8_t kControllerPng[%d] = {' % len(png)]
-    for i in range(0, len(png), 24):
-        lines.append('    ' + ', '.join('0x%02X' % b for b in png[i:i + 24]) + ',')
-    lines.append('};')
+             'constexpr uint8_t kControllerPng[] = {', '#embed "%s"' % os.path.basename(png_path), '};']
     lines.append('// The ControlsGamepad layout: widget, old position x, y and size x, y, then the new ones.')
     lines.append('struct LayoutChange {')
     lines.append('  const char *widget;')

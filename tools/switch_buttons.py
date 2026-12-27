@@ -10,7 +10,7 @@ DXT5, the GUI skin atlas and the HUD's second texture). Its sprites' places (x, 
 SLOTS below. Each slot gets an icon of tools/switch_icons/ (made from Kenney's "Nintendo Switch" input prompts, CC0:
 black buttons with a white outline and white marks), its drawn part fitted into the slot (the aspect kept, centred).
 
-Writes the C++ include: one PNG with each icon at each size it is used ("cells", no pixel of the game's), the cells'
+Writes the C++ include and next to it the PNG it embeds (#embed): one PNG with each icon at each size it is used ("cells", no pixel of the game's), the cells'
 places in it, and the slots (which cell each takes). The cells' fully transparent pixels get the colour of the
 drawn pixels next to them (so that filtering at their edges does not darken them); a cell's alpha may be scaled
 (the greyed L / R: other states of the menus' arrow buttons). --preview draws the cells over the game's atlas.
@@ -226,15 +226,15 @@ def main():
     buf = io.BytesIO()
     sheet.save(buf, 'PNG', optimize=True)
     png = buf.getvalue()
+    png_path = os.path.splitext(sys.argv[1])[0] + '.png'
+    with open(png_path, 'wb') as f:
+        f.write(png)
     lines = ['// mf2_nx: written by tools/switch_buttons.py (do not edit). The Switch buttons drawn over the game\'s',
              '// GUI atlas (Default.dds, 1024x1024 DXT5): a PNG of the icons at their sizes (no pixel of the game\'s),',
              '// the cells\' places in it (x, y, w, h) and the slots in the atlas (x, y, w, h, cell). Icons: Kenney\'s',
              '// "Nintendo Switch" input prompts (CC0), made black with a white outline.', '',
              'constexpr uint32_t kCellSheetW = %d, kCellSheetH = %d;' % sheet.size,
-             'constexpr uint8_t kCellSheetPng[%d] = {' % len(png)]
-    for i in range(0, len(png), 24):
-        lines.append('    ' + ', '.join('0x%02X' % b for b in png[i:i + 24]) + ',')
-    lines.append('};')
+             'constexpr uint8_t kCellSheetPng[] = {', '#embed "%s"' % os.path.basename(png_path), '};']
     lines.append('')
     lines.append('enum ButtonCell : uint16_t {')
     lines.append('  ' + ', '.join('kCell%s' % name for name, *_ in CELLS) + ', kCellCount')
