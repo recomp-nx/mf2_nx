@@ -89,6 +89,7 @@ struct PipelineKey {
   // mf2 (2026-11-16): bits 8-10 are specialization constant 914's (bit 10: the draw writes motion vectors, FSR
   // 3.1; render/draw.cpp sets it, render/pipeline.cpp gives the shaders the constant). The pipeline list's record
   // form leaves the whole field out.
+  // mf2_nx (2026-12-27): bit 12: a draw with a clip plane (constant 915).
   uint32_t reserved;  // 0 (the key is compared and hashed as bytes); bits 0-2: mf2_renut_ab_target's off halves
 };
 

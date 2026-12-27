@@ -811,7 +811,9 @@ void DropParkedLocked() {
 
 // 't' leaves its address (the slot is empty after). Requires Parkable(*t).
 void ParkLocked(u32 va, std::unique_ptr<HostTexture> &slot) {
+  slot->plain.Forget();
   ++g_texture_epoch;  // as Retire does: bound sets made with it are made again
+  ++g_texture_objects;
   ParkedTexture p;
   p.va = va;
   p.key = ContentKey(slot->desc, slot->content_hash);
@@ -854,6 +856,7 @@ bool TakeParkedLocked(u32 va, std::unique_ptr<HostTexture> &slot, const u32 desc
     }
     slot = std::move(back);
     ++g_texture_epoch;
+    ++g_texture_objects;
     ++g_texburst.restored;
     g_texburst.restored_bytes += bytes;
     return true;
@@ -1265,7 +1268,11 @@ uint32_t ExtraLevels(RenderScale scale) {
 bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
             plume::RenderFormat rt_format, bool swap_red_blue = false, RenderScale scale = {},
             bool host_levels = false) {
+  static uint64_t serials = 0;
+  t.serial = ++serials;
+  t.plain.Forget();
   ++g_texture_epoch;  // mf2 (CPU proposal 2)
+  ++g_texture_objects;
   u32 width, height, depth;
   fetch.Size(width, height, depth);
   t.dimension = HostDimension(fetch);
@@ -1405,7 +1412,9 @@ void MaskedDesc(const TextureFetch &fetch, u32 out[6]) {
 }
 
 void Retire(HostTexture &t) {
+  t.plain.Forget();
   ++g_texture_epoch;  // mf2 (CPU proposal 2)
+  ++g_texture_objects;
   DepthHandOverForgetLocked(t);  // mf2 (2026-10-19, mf2_deko3d_depth_handover)
   if (t.slot != UINT32_MAX && t.slot != kInvalidDescriptor)
     Video::FreeTextureSlotLocked(t.slot);
@@ -1604,6 +1613,7 @@ void CopyCompositeLocked(HostTexture &t, CompositePart *parts, uint32_t count) {
   t.composite_copied = key;
   t.resolve_signature = 0;
   ++g_texture_epoch;
+  ++g_texture_objects;
   static uint32_t logged = 0;
   if (REXCVAR_GET(mf2_diag_log) && logged++ < 40)
     RGPU_INFO("[mf2] texture {:08X} ({}x{} format {}) put together from {} of {} resolve destinations (frame {})",
@@ -1756,6 +1766,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
       aside.push_back(std::move(slot));
     }
     ++g_texture_epoch;
+    ++g_texture_objects;
   }
   if (slot && (!slot->render_target || std::memcmp(slot->desc, desc, sizeof(desc)) != 0 ||
                !slot->texture || slot->host_format != format || slot->scale != scale)) {
@@ -1784,11 +1795,15 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
       cmd->discardTexture(slot->texture.get());
     }
   }
+  g_texture_objects += !slot->gpu_written;
+  slot->plain.Forget();
   slot->gpu_written = true;
   slot->uploaded = true;
   slot->used_frame = g_frame;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
   if (entry != slot.get()) {
+    if (!entry)
+      ++g_plain_epoch, ++g_texture_objects, ++g_plain_generation;
     entry = slot.get();
     ++g_texture_epoch;  // mf2 (2026-10-19, render-thread proposal 3): ResolvedAlias's answer changes
   }
@@ -1989,6 +2004,20 @@ void EvictColdTexturesLocked(uint64_t reserve) {
 
 uint64_t g_texture_frame = 1;  // mf2 (2026-10-19): g_frame, read inline by TextureFrameLocked
 
+// mf2_nx (2026-12-26): what can give a texture made from guest memory another binding: a resolve's destination at an address that had
+// none (one whose memory has any is never a plain one: ResolveInRangeLocked) (g_texture_epoch also counts every texture made and every hand-over of a target).
+uint64_t g_plain_epoch = 1;
+uint64_t g_texture_objects = 1;
+std::vector<HostTexture *> g_plain_textures;
+uint64_t g_plain_generation = 1;
+void PlainListed::Drop(bool changed) {
+  g_plain_generation += changed;
+  HostTexture *const last = g_plain_textures.back();
+  g_plain_textures[at - 1] = last;
+  last->plain.at = at;
+  g_plain_textures.pop_back();
+  at = 0;
+}
 uint64_t g_texture_epoch = 1;  // mf2 (2026-10-19, CPU proposal 2)
 uint64_t g_depth_epoch = 1;    // mf2 (2026-10-19, render-thread proposal 3)
 
@@ -2105,6 +2134,7 @@ void VertexTextureBarrierLocked() {
   g_gpu_writes_since_vertex_barrier = 0;
 }
 
+extern uint64_t g_layout_changes;  // surfaces.cpp
 void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout) {
   // mf2_nx (2026-12-16, mf2_colour_lazy_copy): a read of a texture whose copy is still open keeps the copy (every GPU
   // read of a texture's own image comes through here first, the layout unchanged or not).
@@ -2114,6 +2144,7 @@ void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout la
     CondCopyNeedLocked(*texture);
   if (!texture || !texture->texture || texture->layout == layout)
     return;
+  ++g_layout_changes;
   NoteGpuWriteLayoutLocked(layout);  // mf2 (2026-11-16, mf2_deko3d_vertex_texture_barrier)
   if (IsDeko3D() && mf2::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(texture->layout) &&
       ReadOnlyLayout(layout)) {
@@ -2315,6 +2346,17 @@ void DumpTextureLocked(u32 texture_va, const TextureFetch &fetch, const std::str
                                                                             : before);
 }
 
+bool ResolveInRangeLocked(u32 first_page, u32 bytes) {
+  const u32 last = first_page + (bytes ? (bytes - 1) / 4096 : 0);
+  for (const auto &[page, dest] : g_resolve_targets)
+    if (page >= first_page && page <= last)
+      return true;
+  for (const auto &[page, dest] : g_depth_words)
+    if (page >= first_page && page <= last)
+      return true;
+  return false;
+}
+HostTexture *TextureAtLocked(u32 texture_va) { return TextureSlot(texture_va).get(); }  // mf2_nx (2026-12-26): textures.h
 TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetch, BindEffects *fx) {
   // mf2 (2026-11-06, [texburst]): every bind timed (with the frame timing diagnostic), split by whether it made a
   // host texture: run a267c133's area entry had 25.8 ms of texture time on the render thread, 13.6 of it uploads, 1.8
@@ -2482,7 +2524,9 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       depth_source || (slot && slot->gpu_written) ? 0 : ResolveComposite(texture_va, fetch, composite, 8);
   const RenderScale scale =
       depth_source ? depth_source->scale : composite_count ? composite[0].dest->scale : RenderScale{};
-  if (slot && !slot->gpu_written && slot->scale != scale) {
+  // mf2_nx (2026-12-26): not an HD font atlas, whose scale is its own (Create): it was thrown away here, made, looked up and
+  // uploaded again (10.7 MB, about 5 ms) in every frame with text in it since 2026-12-18.
+  if (slot && !slot->gpu_written && !slot->hd_font && slot->scale != scale) {
     Retire(*slot);
     slot.reset();
     why = kWhyScale;
@@ -2828,6 +2872,8 @@ HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
   }
   HostTexture *&words_entry = g_depth_words[fetch.BasePage()];
   if (words_entry != t) {
+    if (!words_entry)
+      ++g_plain_epoch, ++g_texture_objects, ++g_plain_generation;
     words_entry = t;
     ++g_texture_epoch;  // mf2 (2026-10-19, render-thread proposal 3): DepthWordsSource's answer changes
   }

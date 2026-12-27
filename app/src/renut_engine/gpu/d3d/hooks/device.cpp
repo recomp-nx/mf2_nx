@@ -14,6 +14,7 @@
  * (BlockOnFence_hook), and Swap waits when the game gets a frame too far ahead.
  */
 #include <rex/frame_latency.h>  // mf2 (2026-10-19)
+#include "renut_engine/gpu/render/draw_mesh.h"  // mf2_nx (2026-12-26): NativeInputReady
 #include "renut_engine/display_sync.h"
 #include "renut_engine/frame_interval.h"  // mf2 (2026-10-25)
 #include "renut_engine/frame_timing.h"    // mf2 (2026-11-05, mf2_diag_vsync_timing)
@@ -1752,7 +1753,8 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
 
   if (device) {
     native::RewindRing(native::DeviceAt(device_va));
-    rex::ppc::GuestToHostFunction<void>(mf2::renut_gpu::d3d_module::Current().reset_all_state, device_va, 0u);  // D3D::ResetAllState
+    if (!NativeInputReady(device_va))  // mf2_nx (2026-12-26): it marks all of the D3DDevice to be sent again
+      rex::ppc::GuestToHostFunction<void>(mf2::renut_gpu::d3d_module::Current().reset_all_state, device_va, 0u);  // D3D::ResetAllState
     // mf2 (2026-10-22): paced after the frame went to the render thread, not before. The finished frame is
     // presented at once and the wait holds the game's next frame instead: same cadence, one paced wait (~26 ms at
     // 30 fps) less between the game finishing a frame and the display getting it.

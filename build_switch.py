@@ -9,6 +9,8 @@
                                             the game does; the next build without it runs them again
     python build_switch.py --portable-fp   (2026-11-01, diagnostic) the vector and float instruction helpers in their
                                             portable form (as on x86 / Xenia) instead of the AArch64 ones
+    python build_switch.py --old-render-path  (2026-12-26, debugging) the old way of drawing built in too
+                                            (app/src/mf2_render_path.h: the settings that choose it)
     python build_switch.py --regen          generate the code from default.xex again even when its stamp says it is
                                             up to date (rexglue codegen --ignore-stamp)
     python build_switch.py --pgo generate   the profiling build (out/switch-pgo -> out/mf2_nx/mf2_nx_pgo.nro): play it; it
@@ -710,7 +712,7 @@ def pgo_paths(opt):
     return PGO_DIR, PGO_GCDA, '/switch/mf2_nx/pgo'
 
 
-def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, portable_fp=False, uam=''):
+def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, portable_fp=False, uam='', old_render_path=False):
     pgo_dir, pgo_gcda, pgo_sd = pgo_paths(opt)
     if pgo == 'generate':
         # mf2 (2026-10-30): the profiling build at the level only: the counters are placed when each file is
@@ -798,6 +800,7 @@ def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, por
         warn_profile_layout(profile)
     want += ' ' + profile + (' ' + profile_id if profile_id else '')
     want += ' portable-fp' if portable_fp else ''  # mf2 (2026-11-01): a change reconfigures
+    want += ' old-render-path' if old_render_path else ''
     want += ' uam=' + uam  # mf2 (2026-11-06): the PC uam (build_host_uam), or none: a change reconfigures
     # mf2_nx (2026-12-19): the NRO's icon (app/icon/icon.png, else icon.jpg). CMake looks for it only when it
     # configures, and the icon folder is a configure dependency only when it already existed then: an icon added to a
@@ -814,6 +817,7 @@ def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, por
              '-DMF2_PGO_PROFILE_ID=' + profile_id,
              '-DMF2_OPT=' + (opt or ''), '-DMF2_LTO=' + ('ON' if lto else 'OFF'),
              '-DMF2_PORTABLE_FP=' + ('ON' if portable_fp else 'OFF'),
+             '-DMF2_OLD_RENDER_PATH=' + ('ON' if old_render_path else 'OFF'),
              '-DMF2_PGO_RUN_DIR=' + pgo_sd,
              '-DMF2_UAM=' + (cmake_path(uam) if uam else ''),
              '-DREX_OUTPUT_DIR=' + cmake_path(sdk_lib)])
@@ -895,6 +899,8 @@ def main():
     ap.add_argument('--no-post-passes', action='store_true',
                     help='diagnostic: the code generated again and built without the post-codegen passes (step 3); '
                          'the next build without it runs them again')
+    ap.add_argument('--old-render-path', action='store_true',
+                    help='debugging: the old way of drawing built in too (app/src/mf2_render_path.h)')
     ap.add_argument('--portable-fp', action='store_true',
                     help='diagnostic: the vector / float instruction helpers in their portable (x86, Xenia-like) form '
                          'instead of the AArch64 ones (rex/ppc vmx_fp.h, fpu_est.h, intrinsics.h, context.h); the '
@@ -925,7 +931,7 @@ def main():
               'release from it' % GEN)
         return
     uam = build_host_uam(a.jobs)
-    build_switch(dkp, a.jobs, a.configure_only, a.pgo or '', a.opt or '', a.lto, a.portable_fp, uam)
+    build_switch(dkp, a.jobs, a.configure_only, a.pgo or '', a.opt or '', a.lto, a.portable_fp, uam, a.old_render_path)
 
 
 if __name__ == '__main__':

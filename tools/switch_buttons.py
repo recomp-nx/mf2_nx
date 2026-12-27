@@ -10,7 +10,7 @@ DXT5, the GUI skin atlas and the HUD's second texture). Its sprites' places (x, 
 SLOTS below. Each slot gets an icon of tools/switch_icons/ (made from Kenney's "Nintendo Switch" input prompts, CC0:
 black buttons with a white outline and white marks), its drawn part fitted into the slot (the aspect kept, centred).
 
-Writes the C++ include: one PNG with each icon at each size it is used ("cells", no pixel of the game's), the cells'
+Writes the C++ include and next to it the PNG it embeds (#embed): one PNG with each icon at each size it is used ("cells", no pixel of the game's), the cells'
 places in it, and the slots (which cell each takes). The cells' fully transparent pixels get the colour of the
 drawn pixels next to them (so that filtering at their edges does not darken them); a cell's alpha may be scaled
 (the greyed L / R: other states of the menus' arrow buttons). --preview draws the cells over the game's atlas.
@@ -44,6 +44,15 @@ L_BOX = (0, 0, 38, 41)
 R_BOX = (2, 0, 38, 41)
 # 2026-12-16: ControlXboxStick draws texels 0..39 of its cell's rows (the icon's last row was cut).
 STICK_BOX = (0, 0, 40, 39)
+# 2026-12-27, the user (the hints' white dot on the D-pad "doesn't always land on the center of given button dpad"):
+# HudWidgets draws ControlDpad from texels 819..859 x 54..93 and ControlDirectionDot (970..976 x 96..108) turned around
+# its Pivot (0.5142857, 1.214286: 3.6 texels right, 15.79 down) laid on the D-pad's middle. The game's pictures are not
+# centred on those points (the D-pad half a texel to the right, the dot 0.4), which its wide round D-pad hides: up was
+# right, down 0.9 texel to the left. So the D-pad's icon is centred in the drawn 41 x 40 texels and the dot (our own)
+# on its pivot's line, DOT_FAR from the pivot: the middle of an arm's black part (2.5 to 15 of the icon's 40 texels).
+DOT_PIVOT = (0.5142857 * 7, 1.214286 * 13)
+DOT_FAR = 11.25
+DOT_RADIUS = 3.0
 CELLS = [
     ('A', 'button_a_black', (51, 51), 1.0, A_BOX),
     ('B', 'button_b_black', (51, 51), 1.0, ABXY_BOX),
@@ -66,6 +75,8 @@ CELLS = [
     # its slot's box.
     ('BonA', 'button_b_black', (51, 51), 1.0, A_BOX),
     ('AonB', 'button_a_black', (51, 51), 1.0, ABXY_BOX),
+    ('HudDpad', 'dpad_black:no-marks:centred', (41, 41), 1.0, (0, 0, 41, 40)),
+    ('HudDpadDot', 'dot', (7, 13), 1.0, None),
 ]
 
 # The game's sprites in Default.dds: x, y, w, h, the cell (the skins / HUD widgets' names).
@@ -74,13 +85,14 @@ SLOTS = [
     (472, 85, 51, 51, 'A'), (526, 85, 51, 51, 'Y'), (580, 85, 51, 51, 'X'), (634, 85, 51, 51, 'B'),
     (471, 0, 40, 41, 'Stick'), (512, 0, 40, 41, 'Dpad'), (553, 0, 40, 41, 'Plus'),
     (471, 42, 40, 41, 'Minus'),
-    (779, 54, 40, 41, 'StickL'), (820, 54, 40, 41, 'Dpad'), (861, 54, 40, 41, 'Plus'), (902, 54, 40, 41, 'Minus'),
+    (779, 54, 40, 41, 'StickL'), (819, 54, 41, 41, 'HudDpad'), (861, 54, 40, 41, 'Plus'), (902, 54, 40, 41, 'Minus'),
     (943, 54, 40, 41, 'L'),
     (687, 96, 40, 41, 'LGrey'), (728, 96, 40, 41, 'RGrey'), (769, 96, 40, 41, 'R'),
     (786, 150, 40, 41, 'StickR'),
     # 2026-12-16 (the user: a Back still in the hints, Polish "Naciśnij [Back], by wyświetlić mapę"): the HUD widget
     # ControlBack (HudWidgets Mapping 786 191 836 234; its drawn part 790..829 x 195..229), in no skin.
     (790, 192, 40, 41, 'Minus'),
+    (970, 96, 7, 13, 'HudDpadDot'),
     (725, 930, 41, 42, 'ZL'), (766, 930, 41, 42, 'ZR'),
 ]
 
@@ -114,10 +126,25 @@ def without_marks(src):
     return src
 
 
+def dot_image(size):
+    """The hints' white dot, its middle DOT_FAR above its pivot (coverage of 16 x 16 points a texel)."""
+    cell = Image.new('RGBA', size, (255, 255, 255, 0))
+    p = cell.load()
+    cx, cy = DOT_PIVOT[0], DOT_PIVOT[1] - DOT_FAR
+    for y in range(size[1]):
+        for x in range(size[0]):
+            n = sum((x + (i + 0.5) / 16 - cx) ** 2 + (y + (j + 0.5) / 16 - cy) ** 2 <= DOT_RADIUS ** 2
+                    for i in range(16) for j in range(16))
+            p[x, y] = (255, 255, 255, round(n * 255 / 256))
+    return cell
+
+
 def cell_image(icon, size, alpha, box=None):
-    icon, _, how = icon.partition(':')
+    if icon == 'dot':
+        return dot_image(size)
+    icon, *how = icon.split(':')
     src = Image.open(os.path.join(ICONS, icon + '.png')).convert('RGBA')
-    if how == 'no-marks':
+    if 'no-marks' in how:
         src = without_marks(src)
     src = src.crop(src.getchannel('A').getbbox())
     w, h = size
@@ -131,9 +158,14 @@ def cell_image(icon, size, alpha, box=None):
         for x in range(src.width):
             r, g, b, a = px[x, y]
             out[x, y] = (r * a // 255, g * a // 255, b * a // 255, a)
-    pm = pm.resize((dw, dh), Image.LANCZOS)
     cell = Image.new('RGBA', size, (0, 0, 0, 0))
-    cell.paste(pm, (bx + (bw - dw) // 2, by + (bh - dh) // 2))
+    if 'centred' in how:  # in the box's exact middle, half texels too: placed at 8 times the size, then made smaller
+        big = Image.new('RGBA', (w * 8, h * 8), (0, 0, 0, 0))
+        big.paste(pm.resize((dw * 8, dh * 8), Image.LANCZOS), (bx * 8 + (bw - dw) * 4, by * 8 + (bh - dh) * 4))
+        cell = big.resize(size, Image.BOX)
+    else:
+        pm = pm.resize((dw, dh), Image.LANCZOS)
+        cell.paste(pm, (bx + (bw - dw) // 2, by + (bh - dh) // 2))
     p = cell.load()
     for y in range(h):
         for x in range(w):
@@ -194,15 +226,15 @@ def main():
     buf = io.BytesIO()
     sheet.save(buf, 'PNG', optimize=True)
     png = buf.getvalue()
+    png_path = os.path.splitext(sys.argv[1])[0] + '.png'
+    with open(png_path, 'wb') as f:
+        f.write(png)
     lines = ['// mf2_nx: written by tools/switch_buttons.py (do not edit). The Switch buttons drawn over the game\'s',
              '// GUI atlas (Default.dds, 1024x1024 DXT5): a PNG of the icons at their sizes (no pixel of the game\'s),',
              '// the cells\' places in it (x, y, w, h) and the slots in the atlas (x, y, w, h, cell). Icons: Kenney\'s',
              '// "Nintendo Switch" input prompts (CC0), made black with a white outline.', '',
              'constexpr uint32_t kCellSheetW = %d, kCellSheetH = %d;' % sheet.size,
-             'constexpr uint8_t kCellSheetPng[%d] = {' % len(png)]
-    for i in range(0, len(png), 24):
-        lines.append('    ' + ', '.join('0x%02X' % b for b in png[i:i + 24]) + ',')
-    lines.append('};')
+             'constexpr uint8_t kCellSheetPng[] = {', '#embed "%s"' % os.path.basename(png_path), '};']
     lines.append('')
     lines.append('enum ButtonCell : uint16_t {')
     lines.append('  ' + ', '.join('kCell%s' % name for name, *_ in CELLS) + ', kCellCount')

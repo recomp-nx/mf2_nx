@@ -11,7 +11,7 @@ namespace {
 
 constexpr uint32_t kPackMagic = 0x534C5846u;  // "FXLS"
 constexpr uint32_t kPackVersion = 1;
-constexpr uint32_t kEarlyZ = 909, kGprCap = 910;
+constexpr uint32_t kEarlyZ = 909, kGprCap = 910, kClipPlane = 915;
 
 int Slot(uint32_t id) {
   if (id >= 900 && id < 916)
@@ -171,6 +171,7 @@ bool LateSpecPrepare(const std::vector<uint8_t> &blob, const std::vector<std::pa
   in.slots.assign(kLateSpecSlots, 0u);
   in.early_z = false;
   in.gpr_cap = 0;
+  in.clip_plane = false;
   uint64_t known[kLateSpecSlots / 64] = {};
   const uint8_t *p = blob.data() + sizeof(head);
   for (uint32_t i = 0; i < head[2]; ++i, p += 8) {
@@ -189,6 +190,10 @@ bool LateSpecPrepare(const std::vector<uint8_t> &blob, const std::vector<std::pa
     }
     if (id == kGprCap) {
       in.gpr_cap = v ? 32 : 0;
+      continue;
+    }
+    if (id == kClipPlane) {
+      in.clip_plane = v != 0;  // in no shader's text: uam's codegen adds it
       continue;
     }
     const int slot = Slot(id);

@@ -512,7 +512,8 @@ REXCVAR_DEFINE_INT32(mf2_renut_upload_trim_frames, 900, "Game",
 // mf2_nx (2026-12-17, from FNXF XIII-2 of 2026-11-18, ported there from another port): sdk/src/ui/switch_perf.cpp
 // reads "mf2_async_present" by name. There: 28.96 fps mean / 27.08 worst window against 28.28-28.40 / 25.69-25.98;
 // FNXF XIII-2: 17.7-19.1 fps against 14.2-16.4. Off here until measured at the square.
-REXCVAR_DEFINE_BOOL(mf2_async_present, false, "Game/Enhancements",
+// mf2_nx (2026-12-27): on. It was a little slower while Renut's own thread presented (NOTES.md); now the game's Render thread does, which is the limit.
+REXCVAR_DEFINE_BOOL(mf2_async_present, true, "Game/Enhancements",
                     "The window's two binder calls of a present (queue the image, dequeue the next one: about 2.7 ms a "
                     "frame) are made by a helper thread, so the renderer's thread records the next frame instead of "
                     "waiting for the compositor's answers. The same calls in the same order");
@@ -522,6 +523,7 @@ REXCVAR_DEFINE_BOOL(mf2_renut_precise_barriers, true, "Game/Enhancements",
                     "cache flushes and invalidations at every barrier. Same ordering for every access that exists");
 
 REXCVAR_DECLARE(bool, mf2_frame_dump);  // render/draw.cpp
+REXCVAR_DECLARE(bool, mf2_frame_dump_combo);  // render/draw.cpp
 namespace mf2::renut_gpu {
 
 // mf2_renut_shared_dedupe's counts (render thread), read by the [renut] report (game thread).
@@ -1441,7 +1443,8 @@ uint32_t ResolveTraceSeq() {
 // handheld, read with a pad state of its own; the game's input is not touched). 2026-11-06: any controller, not only
 // the first (sys-botbase's virtual controller is not player 1), and a file trigger: frame_dump_now next to the
 // executable (written over sys-botbase) starts a dump and is removed; looked for once a second.
-static bool FrameDumpComboPressed() {
+// mf2_nx (2026-12-27): mf2_frame_dump_combo false: the file alone, the controllers are not read.
+static bool FrameDumpAsked() {
   static auto last_look = std::chrono::steady_clock::time_point{};
   const auto now = std::chrono::steady_clock::now();
   if (now - last_look >= std::chrono::seconds(1)) {
@@ -1455,6 +1458,8 @@ static bool FrameDumpComboPressed() {
     }
   }
 #if REX_PLATFORM_SWITCH
+  if (!REXCVAR_GET(mf2_frame_dump_combo))
+    return false;
   static PadState pad;
   static bool ready = false;
   if (!ready) {
@@ -1482,7 +1487,7 @@ void ResolveTraceFrameStart() {
       // The next frame straight after, as a dump of its own.
       --g_trace_frames_left;
       g_trace_seq.fetch_add(1, std::memory_order_relaxed);
-      REXLOG_INFO("[trace] frame end; next frame start (ZL + ZR, frame {} of {})", kDumpFrames - g_trace_frames_left + 1,
+      REXLOG_INFO("[trace] frame end; next frame start (frame dump, frame {} of {})", kDumpFrames - g_trace_frames_left + 1,
                   kDumpFrames);
     } else {
       g_trace_frames_left = 0;
@@ -1490,12 +1495,12 @@ void ResolveTraceFrameStart() {
       REXLOG_INFO("[trace] frame end");
     }
   } else if (dump) {
-    // The frame dump: on ZL + ZR only, not every 30 s.
-    if (FrameDumpComboPressed()) {
+    // The frame dump: on ZL + ZR or the file only, not every 30 s.
+    if (FrameDumpAsked()) {
       g_trace_frames_left = kDumpFrames;
       g_trace_seq.fetch_add(1, std::memory_order_relaxed);
       g_trace_frame.store(true, std::memory_order_relaxed);
-      REXLOG_INFO("[trace] frame start (ZL + ZR, frame 1 of {})", kDumpFrames);
+      REXLOG_INFO("[trace] frame start (frame dump, frame 1 of {})", kDumpFrames);
     }
   } else if (g_trace_last == std::chrono::steady_clock::time_point{} ||
              now - g_trace_last >= std::chrono::seconds(30)) {

@@ -85,12 +85,12 @@ bool frontEnd(Stage stage, const char* glsl, std::vector<uint8_t>& out, std::str
 }
 
 Result compileSpecialized(Stage stage, const uint8_t* fe, size_t size, unsigned buffer, const uint32_t* values,
-                          unsigned count, bool earlyZ, int gprCap) {
+                          unsigned count, bool earlyZ, int gprCap, int clipBinding, unsigned clipOffset) {
     Result r;
     uam_set_log_callback(append_log, &r.log);
     {
         std::unique_ptr<DekoCompiler> c = DekoCompiler::CompileBestSpecialized(
-            to_pipeline_stage(stage), fe, size, buffer, values, count, earlyZ, gprCap, 3);
+            to_pipeline_stage(stage), fe, size, buffer, values, count, earlyZ, gprCap, clipBinding, clipOffset, 3);
         r.ok = c != nullptr;
         if (r.ok) c->WriteDksh(r.dksh);
     }

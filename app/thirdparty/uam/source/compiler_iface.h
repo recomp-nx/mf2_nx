@@ -93,7 +93,7 @@ public:
 	bool FrontEnd(const char* glsl);
 	void WriteFrontEnd(std::vector<uint8_t>& out) const;
 	static std::unique_ptr<DekoCompiler> CompileBestSpecialized(pipeline_stage stage, const uint8_t* fe, size_t size,
-		unsigned buffer, const uint32_t* values, unsigned count, bool earlyZ, int gprCap, int optLevel = 3);
+		unsigned buffer, const uint32_t* values, unsigned count, bool earlyZ, int gprCap, int clipBinding = -1, unsigned clipOffset = 0, int optLevel = 3);
 	void OutputRawCode(const char* rawFile);
 	void OutputTgsi(const char* tgsiFile);
 };

@@ -40,6 +40,7 @@ struct LateSpecInputs {
   std::vector<uint32_t> slots;  // kLateSpecSlots words
   bool early_z = false;
   int gpr_cap = 0;
+  bool clip_plane = false;  // mf2_nx (2026-12-27): constant 915 (plume_deko3d_spec_defaults.h)
   const uint8_t *front_end = nullptr;
   size_t front_end_size = 0;
 };

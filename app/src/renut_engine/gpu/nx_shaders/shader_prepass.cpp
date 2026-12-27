@@ -224,7 +224,8 @@ std::vector<VariantEntry> MotionTwins(const PrepassConfig &config, ShaderStore &
       twins.push_back(std::move(t));
   };
   for (const VariantEntry &e : listed)
-    if (e.tag == TranslatorTag() && store.Find(e.hash))
+    if (e.tag == TranslatorTag() && store.Find(e.hash) &&
+        std::none_of(e.values.begin(), e.values.end(), [](const auto &v) { return v.first == 915u; }))  // (a clip plane's: never with motion)
       add(e.hash, e.pixel, e.values, e.key);
   store.ForEach([&](const StoredShader &s) {
     if (!config.wanted || config.wanted(s.pixel, s.boolMask))

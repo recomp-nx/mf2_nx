@@ -408,7 +408,7 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
 
   // mf2 (mf2_gpu_bool_spec): the key's bools as the shaders' specialization constants (mf2_bool_spec.h). One
   // list for every stage: a stage takes the ids it declares (vertex and pixel shader bools have distinct ones).
-  plume::RenderSpecConstant spec[280];  // 256 bools and 900-914
+  plume::RenderSpecConstant spec[280];  // 256 bools and 900-915
   uint32_t spec_count = 0;
   for (uint32_t w = 0; w < 8; ++w) {
     for (uint32_t m = key.bool_mask[w]; m; m &= m - 1) {
@@ -475,6 +475,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // session's, as bit 0).
   if (const uint32_t fx = ((key.reserved >> 8) & 7u) | (DrsShaderBit() ? 1u : 0u) | (EarlyMaskOn() ? 0u : 8u))
     spec[spec_count++] = plume::RenderSpecConstant(914, fx);
+  if (key.reserved & 0x1000u)  // mf2_nx (2026-12-27): a draw with a clip plane (the vertex shader's; plume_deko3d_spec_defaults.h)
+    spec[spec_count++] = plume::RenderSpecConstant(915, 1);
   desc.specConstants = spec_count ? spec : nullptr;
   desc.specConstantsCount = spec_count;
   if (REXCVAR_GET(mf2_deko3d_variant_log)) {

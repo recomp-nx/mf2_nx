@@ -109,7 +109,8 @@ REXCVAR_DEFINE_STRING(switch_guest_thread_cores, "889864E8:4:2D,8893AE10:4:2D", 
 // (Renut's render thread on core 0 with the main thread, the other guest threads on cores 0 and 2, audio on core 2).
 // mf2_nx (2026-12-18, run c2g, the user: Renut's render thread to core 1, what was on core 1 to core 0): "Render thread:1":
 // the game's Render thread on core 0 with the main thread, Renut's render thread alone on core 1 (mf2_ring_core 1).
-REXCVAR_DEFINE_STRING(switch_guest_thread_named, "Render thread:1,Audio data streaming:4", "Kernel",
+// mf2_nx (2026-12-26): the Render thread alone on core 1 (it was on core 0): it draws itself, Renut's render thread is gone.
+REXCVAR_DEFINE_STRING(switch_guest_thread_named, "Render thread:2,Audio data streaming:4", "Kernel",
                       "Switch: cores (and priority) of guest threads by name, \"NAME:MASK[:PRIORITY],...\" (hex); "
                       "empty: none placed by name")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);

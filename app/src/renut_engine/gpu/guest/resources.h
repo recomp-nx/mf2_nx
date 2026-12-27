@@ -85,6 +85,7 @@ struct ShaderRecord {
 // side of a guest object set up in place (XGRegisterVertexShader/PixelShader).
 // nullptr if it is neither. Requires State().mutex.
 ShaderRecord *FindShaderLocked(u32 shader_va, RecordKind kind);
+extern std::atomic<u32> g_shaders_forgotten;  // d3d/hooks/shader.cpp
 
 // Drops the host side of an in-place guest shader object, if it has one.
 // Requires State().mutex.
@@ -116,6 +117,7 @@ const GuestBoundFetches *CaptureGuestBoundFetches(u32 device_va);
 // declaration's memory for others (a full-screen pass's position-only layout in place of the per-tile colour restore's
 // position and texture coordinate), and the render thread read the later one. nullptr: none set, or not such an object.
 const CapturedDeclaration *CaptureNativeDeclaration(u32 device_va);
+const CapturedDeclaration *CaptureDeclaration(u32 va);
 // The captured declaration's record (built once, render thread). Requires State().mutex.
 const VertexDeclarationRecord *CapturedDeclarationLocked(const CapturedDeclaration *captured, u32 va);
 

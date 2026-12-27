@@ -116,14 +116,21 @@ std::string VariantSource(const std::string &glsl, const std::vector<std::pair<u
       }
     }
   }
+  const bool clip_plane = std::any_of(values.begin(), values.end(), [](const auto &v) { return v.first == plume::kDeko3DClipPlaneId; });
   const size_t nl = glsl.find('\n');
-  if (defines.empty() || nl == std::string::npos)
-    return glsl;
   std::string source;
+  if (defines.empty() || nl == std::string::npos) {
+    source = glsl;
+    if (clip_plane)
+      plume::Deko3DAddClipPlane(source);
+    return source;
+  }
   source.reserve(glsl.size() + defines.size());
   source.append(glsl, 0, nl + 1);
   source += defines;
   source.append(glsl, nl + 1, std::string::npos);
+  if (clip_plane)
+    plume::Deko3DAddClipPlane(source);
   return source;
 }
 

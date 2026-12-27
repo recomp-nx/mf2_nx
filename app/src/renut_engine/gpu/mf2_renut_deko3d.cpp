@@ -30,6 +30,7 @@
 
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
+#include <plume_deko3d_spec_defaults.h>
 #include <switch.h>
 #include <uam_api.h>
 #endif
@@ -1332,7 +1333,9 @@ void InstallShaderCache() {
       const uint64_t t1 = armGetSystemTick();
       uam::Result r = uam::compileSpecialized(stage == DkStage_Fragment ? uam::Stage::Fragment : uam::Stage::Vertex,
                                               in.front_end, in.front_end_size, renut::nxs::kLateSpecBinding + 1,
-                                              in.slots.data(), unsigned(in.slots.size()), in.early_z, in.gpr_cap);
+                                              in.slots.data(), unsigned(in.slots.size()), in.early_z, in.gpr_cap,
+                                              in.clip_plane ? int(plume::kDeko3DClipPlaneBinding) : -1,
+                                              plume::kDeko3DClipPlaneVector * 16);
       if (!r.ok || r.dksh.empty()) {
         failed++;
         REXLOG_WARN("[deko3d] late specialisation failed (compiled from its GLSL instead): {}", r.log.substr(0, 300));

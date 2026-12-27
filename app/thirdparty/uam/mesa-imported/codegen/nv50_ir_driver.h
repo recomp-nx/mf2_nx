@@ -192,6 +192,7 @@ struct nv50_ir_prog_info
       uint8_t msInfoCBSlot;      /* cX[] used for multisample info */
       uint16_t msInfoBase;       /* base address for multisample info */
       uint16_t uboInfoBase;      /* base address for compute UBOs (gk104+) */
+      uint8_t ucpCBSlot;         /* mf2_nx (2026-12-27): the constant buffer of the user clip plane (ucpBase) */
    } io;
 
    /* driver callback to assign input/output locations */
