@@ -34,7 +34,7 @@ Additional improvements:
 
 ## Performance
 
-Bad. OC of CPU is obligatory first of all. In first driving scene game heaviest recorded drop was 23 FPS with 1963/768/2133 profile with archives repacked via boot menu.
+Bad. OC of CPU is obligatory first of all. In first driving scene game heaviest recorded drop was 27 FPS with 1963/460/1331 profile with archives repacked via boot menu, with GPU overclocked to 768 and RAM to 2133 it was almost locked 30, with few drops to 29 FPS.
 
 ## Required game files
 
