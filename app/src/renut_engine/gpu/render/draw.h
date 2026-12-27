@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "renut_engine/gpu/render/draw_mesh.h"  // mf2_nx (2026-12-26)
 #include <rex/types.h>
 
 #include "renut_engine/gpu/d3d/d3d.h"
@@ -61,6 +62,10 @@ struct DrawCall {
   // mf2 (2026-12-06): the game's own declaration object set on the device, its elements when the draw was made
   // (resources.h CaptureNativeDeclaration), or nullptr.
   const struct CapturedDeclaration *declaration_capture = nullptr;
+  uint64_t native_base = 0;  // the same without its textures
+  uint64_t native_name = 0;  // mf2_nx (2026-12-26, native_state.inl): the engine's name of the draw's state; 0 none
+  const DrawMesh *mesh = nullptr;
+  bool native_tried = false;  // NativeDrawLocked did not take it
 };
 
 // Reads the guest vertex buffers (and vertex fetch buffers) the draws recorded
@@ -91,6 +96,13 @@ struct ReplayConstants {
 bool DrawStateLocked(const u8 *device_state, const DrawCall &call,
                      const ReplayConstants *replay = nullptr);
 
+// mf2_nx (2026-12-26, mf2_native_state, native_state.inl): the draw from its state object. False: there is none it can be made
+// from, nothing was recorded (DrawStateLocked draws it and makes one).
+bool NativeStateOn();
+bool NativeDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants &constants);
+// The same for a draw whose state is the native draw's right before it (no declaration capture needed).
+bool NativeRepeatDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants &constants);
+
 // mf2 (2026-10-20, from sa2-nx, mf2_renut_chain_reuse): set by backend/queued.cpp around a draw of its delta chain
 // (mf2_renut_snapshot_deltas): the device chunks that changed since the chain's previous draw. The chain's chunks: the
 // 30 of 64 bytes before the float constants (device bytes 0-1919), then the bool constants on: mf2 (N&B's
@@ -101,6 +113,20 @@ struct ChainHint {
   uint64_t seq = 0;
   uint64_t changed[2] = {};
 };
+// mf2_nx (2026-12-26): while there is one, draws are made from NativeInput (draw_mesh.h), not from the D3DDevice.
+struct InputScope {
+  InputScope(const NativeInput &input, u32 device_va);
+  ~InputScope();
+
+ private:
+  bool output_;
+};
+// The input of a D3DDevice no engine object is before (the loader's: its library writes the device's memory itself), or that has not been
+// taken over yet: read from it, for this draw.
+const NativeInput &DeviceInputLocked(const u8 *device_state);
+// The full way for a draw of it: all of it made now, and what follows other draws forgotten.
+void InputPrepareLocked(const u8 *device_state);
+void InputDoneLocked();
 extern ChainHint g_chain_hint;
 // mf2 (2026-10-20): the next ChainHint::seq, shared by every producer of hints (backend/queued.cpp's delta chain,
 // guest/command_buffers.cpp's replays): a producer whose number is not its previous one + 1 had another draw in between

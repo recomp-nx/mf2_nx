@@ -105,6 +105,7 @@ ShaderMemoSet &ShaderMemoSetFor(u32 kind_index, u32 shader_va) {
 ShaderMemo g_last_shader[2];
 
 void ForgetShader(u32 shader_va) {
+  g_shaders_forgotten.fetch_add(1, std::memory_order_relaxed);
   for (u32 kind = 0; kind < 2; ++kind) {
     for (ShaderMemo &memo : ShaderMemoSetFor(kind, shader_va).way) {
       if (memo.va == shader_va)
@@ -118,6 +119,7 @@ void ForgetShader(u32 shader_va) {
 } // namespace
 
 namespace renut::gpu {
+std::atomic<u32> g_shaders_forgotten{0};  // mf2_nx (2026-12-26): how often a shader object went (what is kept by its address with it)
 
 // mf2 (2026-11-05, seen18): host shaders made when the game creates or registers a shader, on a background thread,
 // not at its first draw. Run acc7f3ca: at an area entry the render thread spent 10.9 ms of one 113 ms frame in
@@ -509,7 +511,10 @@ const CapturedDeclaration *CaptureNativeDeclaration(u32 device_va) {
   const auto *device = GuestPtr<const u8>(device_va);
   if (!device)
     return nullptr;
-  const u32 va = u32(*reinterpret_cast<const be_u32 *>(device + d3d::kDeviceOffsetVertexDeclaration));
+  return CaptureDeclaration(u32(*reinterpret_cast<const be_u32 *>(device + d3d::kDeviceOffsetVertexDeclaration)));
+}
+
+const CapturedDeclaration *CaptureDeclaration(u32 va) {  // mf2_nx (2026-12-26): of a declaration by its address
   const auto *object = va ? GuestPtr<const u8>(va) : nullptr;
   if (!object)
     return nullptr;

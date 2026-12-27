@@ -174,6 +174,7 @@ set(MF2_SOURCES
     src/cpu/mf2_native_zlib.cpp  # mf2_nx (2026-12-14): ported to MF2 (the release DLL's zlib and the loader's first)
     src/cpu/mf2_native_cull.cpp  # mf2_nx (2026-12-14): the render layer's box-against-planes tests (mf2_native_cull)
     src/cpu/mf2_native_render.cpp  # mf2_nx (2026-12-14): the render layer's hottest functions (mf2_native_render, C4)
+    src/cpu/mf2_native_device.cpp  # mf2_nx (2026-12-26): the engine's Direct3D object read directly (mf2_native_device_verify)
     src/cpu/mf2_native_collide.cpp  # mf2_nx (2026-12-17): the PhysX step's box-against-tree collider (mf2_native_collide)
     src/cpu/mf2_native_fmod_reverb.cpp  # mf2_nx (2026-12-17): FMOD's SFX reverb, the mixer thread's hottest function (mf2_native_fmod_reverb)
     src/cpu/mf2_fmod_doubles.cpp  # mf2_nx (2026-12-17): the mixer's two low-pass units and its connection mix without the round trips to float (mf2_fmod_doubles)
@@ -331,6 +332,14 @@ foreach(_t ${MF2_GENERATED_TARGETS})
 endforeach()
 message(STATUS "mf2: guest lock switch ${MF2_GUEST_ATOMIC_LOCK_SWITCH}, legacy barrier switch "
                "${MF2_ATOMIC_LEGACY_BARRIER_SWITCH}, dcbt prefetch ${MF2_DCBT_PREFETCH}")
+option(MF2_OLD_RENDER_PATH "Debugging: the old way of drawing built in too (src/mf2_render_path.h; build_switch.py --old-render-path)" OFF)
+if(MF2_OLD_RENDER_PATH)
+    foreach(_t mf2 mf2_renut_gpu)
+        if(TARGET ${_t})
+            target_compile_definitions(${_t} PRIVATE MF2_OLD_RENDER_PATH=1)
+        endif()
+    endforeach()
+endif()
 option(MF2_PORTABLE_FP "Diagnostic: the portable forms of the PowerPC instruction helpers" OFF)
 if(MF2_PORTABLE_FP)
     foreach(_t ${MF2_GENERATED_TARGETS})
@@ -424,7 +433,7 @@ endif()
 rexglue_switch_add_nro(mf2
     NAME "MF2 NX"
     AUTHOR "recomp-nx"
-    VERSION "0.1.0"
+    VERSION "0.2.0"
     ${MF2_ICON_ARG}
     ${MF2_ROMFS_ARG})
 

@@ -1,6 +1,7 @@
 /**
  * @file    gpu/render/surfaces.cpp
  */
+#include "renut_engine/gpu/render/draw_mesh.h"  // mf2_nx (2026-12-26): g_native_output
 #include "renut_engine/gpu/render/surfaces.h"
 
 #include <algorithm>
@@ -521,7 +522,7 @@ const SurfaceSnapshot *g_surface_snapshot = nullptr;
 void SnapSurfaces(const u8 *device_bytes, SurfaceSnapshot &out) {
   for (u32 i = 0; i < 5; ++i) {
     const u32 offset = i < 4 ? d3d::kDeviceOffsetRenderTargets + i * 4 : d3d::kDeviceOffsetDepthStencil;
-    const u32 va = *reinterpret_cast<const be_u32 *>(device_bytes + offset);
+    const u32 va = g_native_output.on ? g_native_output.surface[i] : u32(*reinterpret_cast<const be_u32 *>(device_bytes + offset));
     out.va[i] = va;
     const auto *desc = va ? GuestPtr<const d3d::SurfaceDesc>(va + sizeof(d3d::Resource)) : nullptr;
     out.valid[i] = desc != nullptr;
@@ -783,9 +784,11 @@ uint32_t SurfaceStencilSlotLocked(HostSurface *surface) {
   return slot;
 }
 
+uint64_t g_layout_changes = 0;  // mf2_nx (2026-12-26, native_state.inl): how often a picture's layout changed (a draw binds its targets again then)
 void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
   if (!surface || !surface->texture || surface->layout == layout)
     return;
+  ++g_layout_changes;
   NoteGpuWriteLayoutLocked(layout);  // mf2 (2026-11-16, mf2_deko3d_vertex_texture_barrier)
   // mf2 (2026-10-19, mf2_deko3d_barrier_lean): from one read layout to another: no barrier (textures.cpp).
   if (IsDeko3D() && mf2::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(surface->layout) &&
@@ -880,6 +883,7 @@ void RetireDepthImageLocked(DepthImage &image) {
 void TransitionDepthImageLocked(DepthImage &image, plume::RenderTextureLayout layout) {
   if (!image.texture || image.layout == layout)
     return;
+  ++g_layout_changes;
   NoteGpuWriteLayoutLocked(layout);  // mf2 (2026-11-16, mf2_deko3d_vertex_texture_barrier)
   if (IsDeko3D() && mf2::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(image.layout) && ReadOnlyLayout(layout)) {
     image.layout = layout;

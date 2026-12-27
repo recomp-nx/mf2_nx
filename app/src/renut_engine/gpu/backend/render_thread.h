@@ -17,6 +17,7 @@
  */
 #pragma once
 
+#include "mf2_render_path.h"
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -45,6 +46,28 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
 // mf2_nx (2026-12-17, mf2_renut_lockfree_queue / mf2_renut_ring_draw_runs): a draw as a function and its argument
 // (prefetch0 the argument: the drawing thread's draws go into runs).
 void QueuePrefetchedPlain(const void *prefetch0, const void *prefetch1, void (*fn)(void *), void *arg);
+// mf2_nx (2026-12-26, mf2_renut_direct): no thread of its own: the renderer's work runs on the thread that asks for it,
+// at once. One thread at a time (whoever holds the renderer); a thread that finds it taken leaves its item for the
+// holder, which runs it before it lets go, so nothing waits here with a lock of its own held. Work asked for by running
+// work comes after it, as in the queue.
+#if MF2_OLD_RENDER_PATH
+bool Direct();
+#else
+constexpr bool Direct() { return true; }
+#endif
+// The renderer for one draw of the calling thread: waits for whoever has it, runs what was left before, takes
+// State().mutex. 'Entered' false: the caller is inside the renderer's work already (queue the draw instead).
+class DirectScope {
+public:
+  DirectScope();
+  ~DirectScope();
+  bool Entered() const { return entered_; }
+  DirectScope(const DirectScope &) = delete;
+  DirectScope &operator=(const DirectScope &) = delete;
+
+private:
+  bool entered_;
+};
 // The draw runs' line for the 10 s report (empty without them).
 std::string RingRunsReport();
 

@@ -512,7 +512,8 @@ REXCVAR_DEFINE_INT32(mf2_renut_upload_trim_frames, 900, "Game",
 // mf2_nx (2026-12-17, from FNXF XIII-2 of 2026-11-18, ported there from another port): sdk/src/ui/switch_perf.cpp
 // reads "mf2_async_present" by name. There: 28.96 fps mean / 27.08 worst window against 28.28-28.40 / 25.69-25.98;
 // FNXF XIII-2: 17.7-19.1 fps against 14.2-16.4. Off here until measured at the square.
-REXCVAR_DEFINE_BOOL(mf2_async_present, false, "Game/Enhancements",
+// mf2_nx (2026-12-27): on. It was a little slower while Renut's own thread presented (NOTES.md); now the game's Render thread does, which is the limit.
+REXCVAR_DEFINE_BOOL(mf2_async_present, true, "Game/Enhancements",
                     "The window's two binder calls of a present (queue the image, dequeue the next one: about 2.7 ms a "
                     "frame) are made by a helper thread, so the renderer's thread records the next frame instead of "
                     "waiting for the compositor's answers. The same calls in the same order");

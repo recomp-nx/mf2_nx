@@ -13,6 +13,9 @@
  * command buffer records its draws, clears and resolves (command_buffers.h)
  * instead. Neither takes State().mutex here.
  */
+namespace mf2::native_device {
+void PayBound();
+}
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -29,6 +32,7 @@
 REXCVAR_DECLARE(bool, mf2_diag_log);  // mf2 (2026-11-10): textures.cpp
 REXCVAR_DECLARE(bool, log_diagnostics);  // mf2 (2026-12-12): sdk/src/system/xobject.cpp (NoteHook)
 
+#include "renut_engine/gpu/render/draw_mesh.h"  // mf2_nx (2026-12-26): g_native_output
 #include "renut_engine/gpu/render/draw.h"  // mf2 (2026-11-05): rtw ([rtwork])
 #include "renut_engine/gpu/mf2_renut_select.h"
 #include <rex/types.h>
@@ -240,6 +244,7 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
 // device, so the draw's state is captured now and its vertices copied at the
 // device's next hook (FlushDeferredVertices).
 u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u32 stride) {
+  mf2::native_device::PayBound();  // mf2_nx (2026-12-26): cpu/mf2_native_device.cpp
   NoteHook(device, 0);  // mf2 (2026-10-26, diagnostic)
   const u64 bytes = u64(vertex_count) * stride;
   if (!bytes || bytes > kVerticesScratchSize)
@@ -318,6 +323,8 @@ void D3DDevice_ClearF_hook(u32 device, u32 flags, u32 rect_va, u32 color_va, dou
   if (color_va)
     ReadVector4(color_va, color);
   Clear(device, flags, has_rect ? &rect : nullptr, color, float(z), stencil, false);
+  if (g_native_output.on && g_native_output.device == device)
+    return;  // mf2_nx (2026-12-26): the original only writes packets nobody runs, and marks for more of them
   // mf2: the game's ClearF for the device work (its packets go to the ring sink).
   rex::ppc::GuestToHostFunction<void>(::mf2::renut_gpu::d3d_module::Current().clearf, device, flags, rect_va, color_va, z, 0u, stencil);
 }
@@ -385,6 +392,18 @@ void D3DDevice_Resolve_hook(u32 device, u32 flags, u32 rect_va, u32 dest_texture
   }
   Resolve(device, flags, has_rect ? &rect : nullptr, dest_texture, dest_x, dest_y, dest_level,
           dest_slice, color_va, float(clear_z), clear_stencil, parameters);
+  // mf2_nx (2026-12-26): of the original's work only this is anyone's: the destination gets the number of the fence to come (the game's Lock of
+  // it waits for that).
+  if (g_native_output.on && g_native_output.device == device) {
+    constexpr u32 kFenceTag = 10908;
+    if (const u32 tag = *GuestPtr<const be_u32>(device + kFenceTag))
+      if (auto *resource = GuestPtr<be_u32>(dest_texture)) {
+        resource[2] = tag;
+        resource[3] = tag;
+        return;
+      }
+    mf2::native_device::PayBound();
+  }
   // mf2: the game's Resolve for the device work.
   rex::ppc::GuestToHostFunction<void>(::mf2::renut_gpu::d3d_module::Current().resolve, device, flags, rect_va, dest_texture, point_va,
                                       dest_level, dest_slice, color_va, clear_z, 0u, clear_stencil, parameters);

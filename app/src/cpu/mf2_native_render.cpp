@@ -9,6 +9,10 @@
 // stack walks of the diagnostics), and volatile registers no caller reads are not set (each caller checked: it
 // loads before it reads). Before the first use the guest code at each address is compared with the instructions
 // the native was written from; a mismatch, or mf2_native_render off, runs the recompiled function.
+#include "mf2_native_device.h"  // mf2_nx (2026-12-26)
+#include "mf2_native_setters.h"
+#include "mf2_draw_cost.h"
+
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -52,27 +56,16 @@ REXCVAR_DEFINE_INT32(mf2_scene_skip_calls, 0, "Game/Enhancements",
                      "Test: calls of the scene submission loop (sub_88174D98) left out each frame, as bits (bit k: the "
                      "k-th call of a frame); 0 none")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-// mf2_nx (2026-12-20, the user: "Change it to 16"): 16 by default (32 before).
-REXCVAR_DEFINE_DOUBLE(mf2_cull_small_pixels, 16.0, "Game/Enhancements",
-                      "Scene objects whose bounding box would be smaller than this many pixels across on a 720-line "
-                      "screen (a 64-degree vertical field of view assumed) are not drawn at all, in any pass; scaled "
-                      "by the area the scene is drawn at against 1280x720 (dynamic resolution: 4 at 640x360); 0 off")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(mf2_diag_object_dump, 0, "Game/Diagnostics",
-                     "Diagnostic: every this many frames (up to 6 times), 16 objects of the frame's first scene "
-                     "submission call with 100 objects or more: their first 256 bytes, their LOD descriptor's and first "
-                     "LOD record's words ([object dump] lines); 0 off")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(mf2_diag_pass_calls, false, "Game/Diagnostics",
                     "Diagnostic: the pass draw loop's calls (sub_88164CC8) of a frame in order, with their pass, item "
                     "count and the frame's queued draws at their start, every 300 frames ([pass calls])")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 namespace renut::gpu {
 uint32_t CommandBufferSwaps();  // guest/command_buffers.cpp
-uint32_t DrsDrawnLines();       // render/dynamic_resolution.cpp
 uint64_t QueuedDrawCount();     // backend/queued.cpp
 }
 
+REX_EXTERN(sub_88165148);  // mf2_native_device.cpp
 REX_EXTERN(__imp__sub_88165928);
 REX_EXTERN(__imp__sub_88169450);
 REX_EXTERN(__imp__sub_88164CC8);
@@ -259,6 +252,7 @@ struct Frame {
 // for each word that differs from the slot's cache (state + 21968 + 20 a slot), the texture to its virtual +356 when
 // it differs from state + 4 * (5476 + slot).
 extern "C" REX_FUNC(sub_88165928) {
+  const mf2::draw_cost::Span cost(mf2::draw_cost::kMaterial);
   static constexpr uint32_t kWords[4] = {0x7D8802A6u, 0, 0x9421FF20u, 0x81665B78u};
   static std::atomic<uint8_t> use{0};  // see Use()
   const bool ok = Use(use, base, 0x88165928u, kWords, "sub_88165928");
@@ -564,6 +558,7 @@ void PassCallNote(uint32_t pass, uint32_t items) {
 }  // namespace
 
 extern "C" REX_FUNC(sub_88164CC8) {
+  const mf2::draw_cost::Span cost(mf2::draw_cost::kPassLoop);
   static constexpr uint32_t kWords[4] = {0x7D8802A6u, 0, 0xDBE1FF60u, 0x9421FF00u};
   static std::atomic<uint8_t> use{0};  // see Use()
   const bool ok = Use(use, base, 0x88164CC8u, kWords, "sub_88164CC8");
@@ -608,6 +603,8 @@ extern "C" REX_FUNC(sub_88164CC8) {
   };
   static std::atomic<int8_t> list_prefetch_once_{-1};  // mf2_nx (2026-12-20): rex/once.h, no guard
   const bool list_prefetch = rex::OnceFlag(list_prefetch_once_, [&] { return bool(REXCVAR_GET(mf2_render_list_prefetch)); });  // mf2_nx (2026-12-16)
+  // mf2_nx (2026-12-26): the item's mesh and its draw are ours: no call of the device object for them.
+  const bool own = mf2::native_device::DrawsOwn(base, Ld32(base, device_at));
   bool first = true;
   do {
     if (!first)
@@ -656,6 +653,8 @@ extern "C" REX_FUNC(sub_88164CC8) {
     }
     uint64_t r28 = Ld16(base, uint32_t(r29) + 30);
     uint64_t r30 = 0;
+    mf2::native_device::ItemBegin(base, uint32_t(r29), Ld32(base, uint32_t(r26) + 0x10F10u) + uint32_t(r28) * 60u,
+                                  Ld32(base, uint32_t(r26) + r17) + Ld16(base, uint32_t(r29) + 24) * 168u);
     if (uint32_t(r28) != ctx.r7.u32) {
       ctx.r11.s64 = 65536;
       ctx.r9.u64 = Ld32(base, uint32_t(r15) + 52);
@@ -665,14 +664,19 @@ extern "C" REX_FUNC(sub_88164CC8) {
       r30 = ctx.r10.u64 + ctx.r11.u64;
       ctx.r4.u64 = Ld32(base, uint32_t(r30) + 48);
       if (ctx.r9.u32 != ctx.r4.u32) {
-        device_call(392, 0x88164DA8, 11, 10);
+        if (own)
+          mf2::native_device::BindDeclaration(base, ctx.r4.u32);
+        else
+          device_call(392, 0x88164DA8, 11, 10);
         ctx.r9.u64 = Ld32(base, uint32_t(r30) + 48);
         St32C(base, uint32_t(r15) + 52, ctx.r9.u32);
       }
       ctx.r4.u64 = Ld32(base, uint32_t(r30) + 40);
       ctx.r11.u64 = Ld32(base, uint32_t(r15) + 56);
       if (ctx.r11.u32 != ctx.r4.u32) {
-        if (ctx.r4.u32 != 0)
+        if (ctx.r4.u32 != 0 && own)
+          mf2::native_device::BindIndices(base, Ld32(base, device_at), ctx.r4.u32);
+        else if (ctx.r4.u32 != 0)
           device_call(388, 0x88164DDC, 11, 10);
         ctx.r11.u64 = Ld32(base, uint32_t(r30) + 40);
         St32C(base, uint32_t(r15) + 56, ctx.r11.u32);
@@ -681,7 +685,10 @@ extern "C" REX_FUNC(sub_88164CC8) {
       ctx.r7.u64 = Ld32(base, uint32_t(r30) + 24);
       ctx.r5.u64 = Ld32(base, uint32_t(r30) + 0);
       ctx.r6.u64 = Ld32(base, uint32_t(r30) + 8);
-      device_call(380, 0x88164E08, 11, 10);
+      if (own)
+        mf2::native_device::BindStream0(base, Ld32(base, device_at), ctx.r5.u32, ctx.r6.u32, ctx.r7.u32);
+      else
+        device_call(380, 0x88164E08, 11, 10);
       ctx.r5.u64 = Ld32(base, uint32_t(r30) + 4);
       bool store = true;
       if (ctx.r5.u32 != 0) {
@@ -853,11 +860,14 @@ extern "C" REX_FUNC(sub_88164CC8) {
     ctx.r4.u64 = r21;
     ctx.r3.u64 = r20;
     ctx.lr = 0x881650DC;
-    __imp__sub_88164C30(ctx, base);
-    ctx.r4.u64 = r19;
-    ctx.r3.u64 = r18;
-    ctx.lr = 0x881650E8;
-    __imp__sub_881649B8(ctx, base);
+    {
+      const mf2::draw_cost::Span cost_constants(mf2::draw_cost::kConstants);
+      __imp__sub_88164C30(ctx, base);
+      ctx.r4.u64 = r19;
+      ctx.r3.u64 = r18;
+      ctx.lr = 0x881650E8;
+      __imp__sub_881649B8(ctx, base);
+    }
     ctx.r6.u64 = r31;
     ctx.r5.s64 = 1;
     ctx.r4.s64 = 0;
@@ -876,7 +886,10 @@ extern "C" REX_FUNC(sub_88164CC8) {
     ctx.r11.u64 = Ld32(base, ctx.r9.u32 + 408);
     ctx.ctr.u64 = ctx.r11.u64;
     ctx.lr = 0x8816512C;
-    Call(ctx, base, ctx.r11.u32);
+    if (own)
+      sub_88165148(ctx, base);
+    else
+      Call(ctx, base, ctx.r11.u32);
     --r24;
     r25 += 16;
   } while (uint32_t(r24) != 0);
@@ -892,6 +905,7 @@ extern "C" REX_FUNC(sub_88164CC8) {
 // 2, 6) and the optional callback (block + 96, virtual 16). The calls are made with every volatile register the
 // original writes before them; r23-r31 are locals.
 extern "C" REX_FUNC(sub_88166B18) {
+  const mf2::draw_cost::Span cost(mf2::draw_cost::kTechnique);
   static constexpr uint32_t kWords[4] = {0x7D8802A6u, 0, 0x9421FF60u, 0x81445718u};
   static std::atomic<uint8_t> use{0};  // see Use()
   const bool ok = Use(use, base, 0x88166B18u, kWords, "sub_88166B18");
@@ -1299,6 +1313,11 @@ extern "C" REX_FUNC(sub_88169A00) {
   {
     Frame frame(ctx, base, 96);
     St32C(base, at, value);
+    mf2::native_device::NoteRenderState(state, offset >> 2, old, value);  // mf2_nx (2026-12-26)
+    if (mf2::native_device::OweRenderState(ctx, base, state, offset >> 2)) [[likely]] {
+      ctx.r3.u64 = old;
+      return;
+    }
     const uint32_t device = Ld32(base, state + 8344);
     const uint32_t entry = device + offset;
     const uint32_t target = Ld32(base, entry + 64);
@@ -1326,6 +1345,7 @@ extern "C" REX_FUNC(sub_88169A00) {
 // Before each call the registers the original sets (r3-r7 / r9-r11 / ctr / LR); its frame (176) with the back chain
 // and the LR save; r22-r31 in locals (the original's saves and restores leave the caller's values).
 extern "C" REX_FUNC(sub_88164878) {
+  const mf2::draw_cost::Span cost(mf2::draw_cost::kConstants);
   static constexpr uint32_t kWords[4] = {0x7D8802A6u, 0, 0x9421FF50u, 0x7CDB3378u};
   static std::atomic<uint8_t> use{0};  // see Use()
   const bool ok = Use(use, base, 0x88164878u, kWords, "sub_88164878");
@@ -1405,6 +1425,7 @@ extern "C" REX_FUNC(sub_88164878) {
 // records of the list at [[entry] + 4]; flags & 4: the object's callback, then the copy from [obj + 4]; else from the
 // record's source; the copy is sub_88165830. Its frame (160).
 extern "C" REX_FUNC(sub_88165760) {
+  const mf2::draw_cost::Span cost(mf2::draw_cost::kConstants);
   static constexpr uint32_t kWords[4] = {0x7D8802A6u, 0, 0x9421FF60u, 0x7CDD3378u};
   static std::atomic<uint8_t> use{0};  // see Use()
   const bool ok = Use(use, base, 0x88165760u, kWords, "sub_88165760");
@@ -1752,6 +1773,16 @@ extern "C" REX_FUNC(sub_881676A0) {
       const uint8_t sh = uint8_t(reg + 32u);
       const uint64_t top = uint64_t(1) << 63;
       const uint64_t bits = (sh & 0x40) ? 0 : (top >> (sh & 0x7F));
+      // mf2_nx (2026-12-26): Direct3D's part without the recompiled code; its one rare case below, as before.
+      if (mf2::native_device::SetTexture(ctx, base, state, reg, word)) [[likely]] {
+        ctx.r3.u64 = 1;
+        return;
+      }
+      mf2::native_device::NoteTexture(reg, word);
+      if (mf2::native_device::SetTextureDirect(base, Ld32(base, state + 8344), reg, word, bits)) [[likely]] {
+        ctx.r3.u64 = 1;
+        return;
+      }
       if (k1) {
         ctx.r11.u64 = uint64_t(slot) + 32;
         ctx.r10.u64 = 1;
@@ -1790,6 +1821,7 @@ extern "C" REX_FUNC(sub_881676A0) {
 // the registers their callees read (sub_881614D0 takes r5 too, the matrix). f31 (the original's 0.0, saved and
 // restored) is not touched; r25-r31 are locals.
 extern "C" REX_FUNC(sub_88163F00) {
+  const mf2::draw_cost::Span cost(mf2::draw_cost::kNode);
   static constexpr uint32_t kWords[4] = {0x7D8802A6u, 0, 0xDBE1FFB8u, 0x9421FF40u};
   static std::atomic<uint8_t> use{0};  // see Use()
   const bool ok = Use(use, base, 0x88163F00u, kWords, "sub_88163F00");
@@ -1959,106 +1991,6 @@ void SceneListsNote(uint32_t k, uint32_t view, uint32_t list, uint32_t count, co
   }
   g_scene_max_calls = k + 1 > g_scene_max_calls ? k + 1 : g_scene_max_calls;
 }
-// mf2_nx (2026-12-19, mf2_diag_object_dump): the objects' fields, to find their bounds (for a cull by size on the
-// screen): 16 objects of a list, each its first 256 bytes, its LOD descriptor's (+192) first 128 and its first LOD
-// record's 104 (the descriptor's +100 the records' begin, +104 their end), with the camera (the view's +72..+80).
-void ObjectDump(const uint8_t *base, uint32_t view, uint32_t list, uint32_t count, uint32_t frame) {
-  auto words = [&](uint32_t at, uint32_t n) {
-    std::string out;
-    for (uint32_t i = 0; i < n; ++i)
-      out += fmt::format(" {:08X}", Ld32(base, at + 4 * i));
-    return out;
-  };
-  REXLOG_INFO("[object dump] frame {}: view {:08X}, camera {} {} {}, LOD factor {}, {} objects", frame, view,
-              LdF32(base, view + 72), LdF32(base, view + 76), LdF32(base, view + 80), LdF32(base, view + 92), count);
-  const uint32_t step = count / 16 ? count / 16 : 1;
-  for (uint32_t i = 0, n = 0; i < count && n < 16; i += step, ++n) {
-    const uint32_t o = Ld32(base, list + 4 * i);
-    if (o < 0x10000u || o >= 0xF0000000u)
-      continue;
-    REXLOG_INFO("[object dump]  object {} {:08X} kind {}:{}", i, o, Ld8(base, o + 98), words(o, 64));
-    const uint32_t d = Ld32(base, o + 192);
-    if (d >= 0x10000u && d < 0xF0000000u) {
-      REXLOG_INFO("[object dump]   descriptor {:08X}:{}", d, words(d, 32));
-      const uint32_t r0 = Ld32(base, d + 100), r1 = Ld32(base, d + 104);
-      if (r0 >= 0x10000u && r0 < 0xF0000000u && r1 > r0)
-        REXLOG_INFO("[object dump]   {} records, the first {:08X}:{}", (r1 - r0) / 104, r0, words(r0, 26));
-    }
-  }
-}
-
-// mf2_nx (2026-12-19, mf2_cull_small_pixels): a cull by size on the screen, before the loop sees the objects. Each
-// object's world bounding box is at +120 (min x y z) and +132 (max x y z) (run m1's object dumps: it holds the object's
-// position, +60 / +76 / +92, in every kind); the camera at the view's +72..+80. An object whose box's half diagonal
-// over its centre's distance, times 576 (360 lines over tan 32 degrees), is under half the threshold is left out of
-// the list for this call: it gets no LOD, no item and no draw in any of the passes the call feeds (so the depth
-// pre-pass and the material pass agree). The list is compacted in place for the call and put back after it.
-struct SmallCull {
-  std::vector<uint32_t> saved;
-  uint64_t objects = 0, culled = 0;
-  uint64_t under[6] = {};  // objects under 4, 8, 16, 32, 64 and 128 pixels (whatever the threshold)
-  uint32_t frames = 0, last_frame = ~0u;
-};
-SmallCull g_small_cull;
-uint32_t SmallCullList(uint8_t *base, uint32_t view, uint32_t list, uint32_t count, double pixels) {
-  SmallCull &c = g_small_cull;
-  const float cx = LdF32(base, view + 72), cy = LdF32(base, view + 76), cz = LdF32(base, view + 80);
-  const float k = 576.0f * 2.0f / float(pixels);  // culled when k * r < d
-  static const bool logged = [] {  // SmallCullFrame's line, all that reads the sizes
-    auto *logger = ::rex::GetLoggerRaw(::rex::log::core());
-    return logger && logger->should_log(spdlog::level::info);
-  }();
-  c.saved.resize(count);
-  uint32_t kept = 0;
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint32_t o = Ld32(base, list + 4 * i);
-    c.saved[i] = o;
-    bool cull = false;
-    if (o >= 0x10000u && o < 0xF0000000u) {
-      const float x0 = LdF32(base, o + 120), y0 = LdF32(base, o + 124), z0 = LdF32(base, o + 128);
-      const float x1 = LdF32(base, o + 132), y1 = LdF32(base, o + 136), z1 = LdF32(base, o + 140);
-      if (x0 <= x1 && y0 <= y1 && z0 <= z1) {
-        const float hx = 0.5f * (x1 - x0), hy = 0.5f * (y1 - y0), hz = 0.5f * (z1 - z0);
-        const float dx = x0 + hx - cx, dy = y0 + hy - cy, dz = z0 + hz - cz;
-        const float r2 = hx * hx + hy * hy + hz * hz, d2 = dx * dx + dy * dy + dz * dz;
-        cull = k * k * r2 < d2;  // finite and positive both sides: a NaN box fails the min <= max test
-        // The size in pixels: 2 * 576 * r / d; under 4 * 2^b when (1152 / (4 * 2^b))^2 r2 < d2.
-        for (int b = 0; logged && b < 6; ++b) {
-          const float kb = 1152.0f / float(4 << b);
-          if (kb * kb * r2 < d2)
-            ++c.under[b];
-        }
-      }
-    }
-    if (!cull)
-      St32(base, list + 4 * kept++, o);
-  }
-  c.objects += count;
-  c.culled += count - kept;
-  return kept;
-}
-void SmallCullRestore(uint8_t *base, uint32_t list) {
-  const SmallCull &c = g_small_cull;
-  for (uint32_t i = 0; i < c.saved.size(); ++i)
-    St32(base, list + 4 * i, c.saved[i]);
-}
-void SmallCullFrame(uint32_t swaps, double pixels) {
-  SmallCull &c = g_small_cull;
-  if (swaps == c.last_frame)
-    return;
-  c.last_frame = swaps;
-  if (++c.frames < 300)
-    return;
-  REXLOG_INFO("[small cull] {:.1f} of {:.1f} objects a frame left out (under {} pixels) in {} frames; under 4 / 8 / "
-              "16 / 32 / 64 / 128 pixels: {:.1f} / {:.1f} / {:.1f} / {:.1f} / {:.1f} / {:.1f}",
-              c.culled / 300.0, c.objects / 300.0, pixels, c.frames, c.under[0] / 300.0, c.under[1] / 300.0,
-              c.under[2] / 300.0, c.under[3] / 300.0, c.under[4] / 300.0, c.under[5] / 300.0);
-  c.frames = 0;
-  c.objects = c.culled = 0;
-  for (uint64_t &u : c.under)
-    u = 0;
-}
-
 void SceneListsFrameEnd() {
   if (++g_scene_frames < 300)
     return;
@@ -2089,17 +2021,6 @@ extern "C" REX_FUNC(sub_88174D98) {
   const bool scene_diag = rex::OnceFlag(scene_diag_once_, [&] { return bool(REXCVAR_GET(mf2_diag_scene_lists)); });
   static std::atomic<uint64_t> skip_calls_once_{0};  // mf2_nx (2026-12-20): rex/once.h, no guard
   const int32_t skip_calls = rex::OnceValue<int32_t>(skip_calls_once_, [&] { return REXCVAR_GET(mf2_scene_skip_calls); });
-  static std::atomic<uint64_t> dump_every_once_{0};  // mf2_nx (2026-12-20): rex/once.h, no guard
-  const int32_t dump_every = rex::OnceValue<int32_t>(dump_every_once_, [&] { return REXCVAR_GET(mf2_diag_object_dump); });
-  if (ok && dump_every > 0 && ctx.r6.u32 >= 100) {
-    static uint32_t dumps = 0, last = 0;
-    const uint32_t swaps = renut::gpu::CommandBufferSwaps();
-    if (dumps < 6 && swaps >= last + uint32_t(dump_every)) {
-      last = swaps;
-      ++dumps;
-      ObjectDump(base, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, swaps);
-    }
-  }
   if (ok && (scene_diag || skip_calls)) {
     static uint32_t frame = ~0u, ordinal = 0;
     const uint32_t swaps = renut::gpu::CommandBufferSwaps();
@@ -2140,32 +2061,6 @@ extern "C" REX_FUNC(sub_88174D98) {
       __builtin_prefetch(o + 0x94, 0, i < 16 ? 3 : 2);
 #endif
     }
-  }
-  // mf2_nx (2026-12-19, mf2_cull_small_pixels): small objects out of the list for the call (SmallCullList).
-  static std::atomic<uint64_t> cull_base_once_{rex::kOnceUnset};  // mf2_nx (2026-12-20): rex/once.h, no guard
-  const double cull_base = rex::OnceDouble(cull_base_once_, [&] { return double(REXCVAR_GET(mf2_cull_small_pixels)); });
-  if (ok && cull_base > 0.0 && ctx.r6.u32 && ctx.r6.u32 < 65536) {
-    // mf2_nx (2026-12-19, the user: "be sure that it scales with dynamic resolution, so at 640x360 it's 8 not 32"):
-    // the threshold times the drawn area over 1280x720's (the scene drawn at 16:9: the lines' ratio squared).
-    const uint32_t lines = renut::gpu::DrsDrawnLines();
-    const double ratio = lines ? double(lines) / 720.0 : 1.0;
-    const double cull_pixels = cull_base * ratio * ratio;
-    SmallCullFrame(renut::gpu::CommandBufferSwaps(), cull_pixels);
-    const uint32_t list = ctx.r5.u32, count = ctx.r6.u32;
-    ctx.r6.u64 = SmallCullList(base, ctx.r4.u32, list, count, cull_pixels);
-    static std::atomic<uint64_t> lod_scale_c_once_{rex::kOnceUnset};  // mf2_nx (2026-12-20): rex/once.h, no guard
-    const double lod_scale_c = rex::OnceDouble(lod_scale_c_once_, [&] { return double(REXCVAR_GET(mf2_lod_distance_scale)); });
-    if (lod_scale_c != 1.0) {
-      const uint32_t at = ctx.r4.u32 + 92;
-      const uint32_t saved = Ld32(base, at);
-      St32(base, at, std::bit_cast<uint32_t>(std::bit_cast<float>(saved) * float(lod_scale_c * lod_scale_c)));
-      __imp__sub_88174D98(ctx, base);
-      St32(base, at, saved);
-    } else {
-      __imp__sub_88174D98(ctx, base);
-    }
-    SmallCullRestore(base, list);
-    return;
   }
   // mf2_nx (2026-12-19, mf2_lod_distance_scale): the loop copies the view's words +72..+104 at its entry (the camera at
   // +72 / +76 / +80, +96 a forced LOD, +100 a flag, +104 a fade) and multiplies each object's squared distance from

@@ -42,7 +42,27 @@ std::string TakeTextureUploadReport();
 struct DepthImage;   // render/surfaces.h
 struct HostSurface;
 
+struct HostTexture;
+// mf2_nx (2026-12-27): the plain textures (draw.cpp RenewPlain) native states were found right with, looked at together once a frame
+// (PlainSweepLocked). `g_plain_generation`: another one when one of them was written, replaced or went: a state with plain textures alone
+// that was right in this generation still is.
+struct PlainListed {
+  u32 at = 0;  // in the list, + 1; 0: not in it
+  u32 va = 0, header[6] = {};
+  PlainListed() = default;
+  PlainListed(const PlainListed &) = delete;
+  PlainListed &operator=(const PlainListed &) = delete;
+  ~PlainListed() { Forget(); }
+  void Forget() {
+    if (at)
+      Drop(true);
+  }
+  void Drop(bool changed);
+};
+extern std::vector<HostTexture *> g_plain_textures;
+extern uint64_t g_plain_generation;
 struct HostTexture {
+  PlainListed plain;
   u32 guest_va = 0;
   u32 desc[6] = {};  // the header fetch constant bits that define the data
 
@@ -109,6 +129,7 @@ struct HostTexture {
   // was written since).
   uint64_t last_hash = 0;
   uint64_t hash_interval = UINT64_MAX;
+  uint64_t serial = 0;  // mf2_nx (2026-12-26): another one for each image made (Create)
   uint64_t read_interval = UINT64_MAX;
   uint64_t trace_frame = UINT64_MAX;  // mf2: mf2_renut_diag_resolve_trace's frame
   bool uploaded = false;
@@ -275,7 +296,14 @@ struct BindEffects {
 };
 // Bumped by everything BindTextureLocked reads besides its arguments and the guest header: a texture created, retired
 // or uploaded, a resolve destination set (every resolve), depth words copied or a view of them made.
+extern uint64_t g_plain_epoch;  // mf2_nx (2026-12-26): textures.cpp
+bool ResolveInRangeLocked(u32 first_page, u32 bytes);  // a resolve (or its depth words) has a destination that begins there
+HostTexture *TextureAtLocked(u32 texture_va);  // the host texture made for a guest one, null for none
 extern uint64_t g_texture_epoch;
+// mf2_nx (2026-12-27): a host texture made, retired, moved to or from its address, or written by the GPU first: all that can change what a plain
+// texture (RenewPlain) is bound as within a frame (g_plain_epoch's changes among them). g_texture_epoch also moves with every hand-over of a target (some
+// 50 a frame), which no plain texture has.
+extern uint64_t g_texture_objects;
 // mf2 (2026-10-19, render-thread proposal 3): bumped by every depth resolve (GetDepthResolveTextureLocked).
 // g_texture_epoch is now bumped only by what changes a binding: a texture made or retired, a view or slot made, a
 // resolve destination or depth words entry that changes, depth words copied, a depth hand-over's state; no longer by

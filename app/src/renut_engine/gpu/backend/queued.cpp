@@ -24,6 +24,11 @@
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 
+#include "cpu/mf2_draw_cost.h"  // mf2_nx (2026-12-26)
+namespace mf2::native_device {
+extern uint64_t g_draw_name, g_draw_base;
+void PayBound();  // cpu/mf2_native_device.cpp
+}
 namespace mf2::main_phases {  // cpu/mf2_main_phases.cpp (2026-12-06)
 bool On();
 uint64_t NowTicks();
@@ -33,6 +38,7 @@ void NoteDrawDelta(const uint64_t chunks[2], uint64_t vs, uint64_t ps, bool reba
                    uint64_t k2);
 }  // namespace mf2::main_phases
 #include "renut_engine/gpu/guest/resources.h"  // mf2 (2026-12-06): CaptureGuestBoundFetches
+#include "mf2_render_path.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/surfaces.h"  // mf2: SurfaceSnapshot
 #include "renut_engine/gpu/backend/render_thread.h"
@@ -486,22 +492,32 @@ uint64_t g_chain_vs_dirty = ~uint64_t(0), g_chain_ps_dirty = ~uint64_t(0);
 // the chain's (the number is not this one + 1), the chain's next draw marks every chunk changed.
 uint64_t g_chain_seq = 0;
 
+#if MF2_OLD_RENDER_PATH
 bool DeltasOn() {
   static std::atomic<int8_t> on{-1};  // mf2_nx (2026-12-16): mf2_once.h
   return mf2::OnceFlag(on, [] { return REXCVAR_GET(mf2_renut_snapshot_deltas); });
 }
+#else
+constexpr bool DeltasOn() { return true; }
+#endif
+#if MF2_OLD_RENDER_PATH
 bool ChainConstantsOn() {
   static std::atomic<int8_t> on{-1};  // mf2_nx (2026-12-16): mf2_once.h
   return mf2::OnceFlag(on, [] { return DeltasOn() && REXCVAR_GET(mf2_renut_snapshot_deltas_constants); });
 }
+#else
+constexpr bool ChainConstantsOn() { return true; }
+#endif
 bool CaptureBatchesOn() {
   static std::atomic<int8_t> on{-1};  // mf2_nx (2026-12-16): mf2_once.h
   return mf2::OnceFlag(on, [] { return REXCVAR_GET(mf2_renut_capture_batches); });
 }
+#if MF2_OLD_RENDER_PATH
 bool NeonCompareOn() {
   static std::atomic<int8_t> on{-1};  // mf2_nx (2026-12-16): mf2_once.h
   return mf2::OnceFlag(on, [] { return REXCVAR_GET(mf2_renut_neon_compare); });
 }
+#endif
 bool DeltasNarrowOn() {
   static std::atomic<int8_t> on{-1};  // mf2_nx (2026-12-16): mf2_once.h
   return mf2::OnceFlag(on, [] { return REXCVAR_GET(mf2_renut_snapshot_deltas_narrow); });
@@ -684,6 +700,7 @@ DrawCapture *Capture(u32 device_va, const DrawCall &call) {
 
 // mf2 (2026-12-12, diagnostic: mf2_diag_job_sequence): what a chain draw's delta held (the device
 // chunks that differ from the draw before, the constant groups written) and its mesh, to main_phases' draw scopes.
+#if MF2_OLD_RENDER_PATH
 void NoteDrawDeltaDiag(const DrawCall &call, const uint64_t chunks[2], uint64_t vs, uint64_t ps, bool rebase) {
 #if defined(__aarch64__)
   if (!mf2::main_phases::On())
@@ -926,10 +943,231 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
     capture->verify.clear();
   return capture;
 }
+#endif
 
 } // namespace
 
 // mf2 (2026-12-12, diagnostic: main_phases' draw scopes): where a delta chunk is in the device.
+// mf2_nx (2026-12-26, mf2_renut_direct): CaptureDelta and DeviceForDraw in one, with nothing kept in between: what
+// differs between the device and the draws' own one (g_delta_device, the last draw's) goes straight into it. The same
+// hints and dirty groups as the two make. Requires g_delta.mutex and the renderer (DirectScope).
+#if MF2_OLD_RENDER_PATH
+[[gnu::hot]] static void DirectDelta(d3d::Device *device) {
+  DeltaChain &c = g_delta;
+  const auto *bytes = reinterpret_cast<const u8 *>(device);
+  const uint64_t seq = NextChainSeq();
+  if (c.device != device) {
+    for (auto &mask : device->m_Pending)
+      mask = 0;
+    std::memcpy(g_delta_device, bytes, d3d::kDeviceSnapshotSize);
+    c.device = device;
+    c.vs = c.ps = 0;
+    ++c.rebases;
+    c.bytes += d3d::kDeviceSnapshotSize;
+    g_chain_id = (uint64_t(1) << 63) | ++g_chain_count;
+    g_chain_vs_dirty = g_chain_ps_dirty = ~uint64_t(0);
+    g_chain_hint.seq = g_chain_seq = seq;
+    g_chain_hint.changed[0] = g_chain_hint.changed[1] = ~uint64_t(0);
+    return;
+  }
+  const uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
+  const uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
+  c.vs = c.ps = 0;
+  for (auto &mask : device->m_Pending)
+    mask = 0;
+  const DeltaRuns &runs = DeltasNarrowOn() ? kDeltaReadRuns : kDeltaAllRuns;
+  uint64_t changed[2] = {0, 0};
+  u32 chunks = 0;
+  for (u32 r = 0; r < runs.count; ++r) {
+    const DeltaRun &run = runs.run[r];
+    const u32 run_at = DeltaChunkOffset(run.first);
+    if (run.short_chunk) {
+      const u32 size = DeltaChunkSize(run.first);
+      if (ShortChunkDiffers(bytes + run_at, g_delta_device + run_at, size)) {
+        ShortChunkCopy(g_delta_device + run_at, bytes + run_at, size);
+        changed[run.first / 64] |= uint64_t(1) << (run.first % 64);
+        ++chunks;
+      }
+      continue;
+    }
+    for (uint32_t m = mf2::renut_gpu::Lines64DifferMask(bytes + run_at, g_delta_device + run_at, run.count); m; m &= m - 1) {
+      const u32 k = u32(std::countr_zero(m)), i = run.first + k;
+      std::memcpy(g_delta_device + run_at + k * kDeltaUnitBytes, bytes + run_at + k * kDeltaUnitBytes, kDeltaUnitBytes);
+      changed[i / 64] |= uint64_t(1) << (i % 64);
+      ++chunks;
+    }
+  }
+  for (const auto [dirty, base] : {std::pair{vs, kDeltaVertexF}, std::pair{ps, kDeltaPixelF}}) {
+    ForEachGroupRun(dirty, [&](u32 first, u32 count) {
+      const u8 *src = bytes + base + first * kDeltaUnitBytes;
+      u8 *dst = g_delta_device + base + first * kDeltaUnitBytes;
+      for (u32 k = 0; k < count; ++k, dst += kDeltaUnitBytes, src += kDeltaUnitBytes)
+        std::memcpy(dst, src, kDeltaUnitBytes);
+    });
+  }
+  const bool consecutive = seq == g_chain_seq + 1;  // no replayed draw in between
+  g_chain_hint.seq = g_chain_seq = seq;
+  g_chain_hint.changed[0] = consecutive ? changed[0] : ~uint64_t(0);
+  g_chain_hint.changed[1] = consecutive ? changed[1] : ~uint64_t(0);
+  g_chain_vs_dirty |= vs;
+  g_chain_ps_dirty |= ps;
+  const u32 groups = u32(std::popcount(vs) + std::popcount(ps));
+  ++c.deltas;
+  c.chunks += chunks;
+  c.groups += groups;
+  c.bytes += (chunks + groups) * kDeltaUnitBytes;
+}
+#endif
+
+// A draw whose state has its object: from the engine's device as it is, no copy of it and nothing compared. The constants' dirty
+// groups stay noted for the copy the other draws work from (c.vs, c.ps) and for the constants on the GPU. False: it has none.
+// Requires the renderer (DirectScope) and g_delta.mutex.
+static bool TryNative(d3d::Device *device, DrawCall &call) {
+  if (!call.native_name || g_delta.device != device || !NativeStateOn())
+    return false;
+  const uint64_t vs = device->m_Pending[0], ps = device->m_Pending[1];
+  uint64_t set_vs = vs, set_ps = ps;  // with the ranges this draw takes: the next draw the whole way copies what changed
+  NativeRangeGroups(set_vs, set_ps);
+  g_chain_vs_dirty |= vs;
+  g_chain_ps_dirty |= ps;
+  const ReplayConstants live{nullptr, ~uint64_t(0), ~uint64_t(0), &g_chain_vs_dirty, &g_chain_ps_dirty, g_chain_id};
+  const auto *bytes = reinterpret_cast<const u8 *>(device);
+  if (!NativeRepeatDrawLocked(bytes, call, live)) {
+    call.declaration_capture = CaptureDeclaration(
+        g_native_input.declaration);
+    if (!NativeDrawLocked(bytes, call, live))
+      return false;
+  }
+  g_delta.vs |= set_vs;
+  g_delta.ps |= set_ps;
+  for (auto &mask : device->m_Pending)
+    mask = 0;
+  g_chain_seq = 0;  // the next draw of the whole way follows no draw it knows
+  mf2::renut_gpu::CountDrawSource(0);
+  return true;
+}
+
+// A draw made from what the engine set (NativeInput): from its object, or the full way. The float constants alone are where Direct3D keeps
+// them. Requires the renderer, g_delta.mutex, an InputScope.
+uint64_t g_device_draws[2] = {};
+static void InputDraw(d3d::Device *device, u32 device_va, DrawCall &call, const NativeInput &in) {
+  if (!call.native_name && in.name)
+    in.name(call.primitive, call.native_name, call.native_base);
+  if (g_delta.device != device) {  // the frame's first
+    g_delta.device = device;
+    g_chain_id = (uint64_t(1) << 63) | ++g_chain_count;
+    g_chain_vs_dirty = g_chain_ps_dirty = ~uint64_t(0);
+  }
+  g_delta.vs = g_delta.ps = ~uint64_t(0);  // (a draw from the D3DDevice after: all of the constants)
+  if (TryNative(device, call))
+    return;
+  mf2::draw_cost::Span cost(mf2::draw_cost::kWhole);
+  struct WholeCost {
+    uint64_t start = mf2::draw_cost::g_on ? mf2::draw_cost::Now() : 0;
+    WholeCost() { mf2::draw_cost::g_mark_at = start, mf2::draw_cost::g_wait = 0; }
+    ~WholeCost() {
+      if (start)
+        mf2::draw_cost::Whole(mf2::draw_cost::g_vs, mf2::draw_cost::g_ps, mf2::draw_cost::Now() - start);
+    }
+  } whole_cost;
+  const auto *bytes = reinterpret_cast<const u8 *>(device);
+  call.native_tried = true;
+  call.mesh = nullptr;  // (stream 0 as the others)
+  InputPrepareLocked(bytes);
+  if (in.declaration) {
+    call.declaration_capture = CaptureDeclaration(in.declaration);
+  } else {
+    if (in.tell_device)
+      in.tell_device();  // (vertices described by the shader's own fetches: read from the D3DDevice)
+    call.guest_bound = CaptureGuestBoundFetches(device_va);
+  }
+  SurfaceSnapshot surfaces;
+  SnapSurfaces(bytes, surfaces);
+  const ScopedSurfaces scoped(surfaces);
+  NativeOwedRanges(device_va);
+  g_chain_vs_dirty |= uint64_t(device->m_Pending[0]);
+  g_chain_ps_dirty |= uint64_t(device->m_Pending[1]);
+  for (auto &mask : device->m_Pending)
+    mask = 0;
+  mf2::draw_cost::Mark(0);
+  mf2::renut_gpu::CountDrawSource(0);
+  const ReplayConstants live{nullptr, ~uint64_t(0), ~uint64_t(0), &g_chain_vs_dirty, &g_chain_ps_dirty, g_chain_id};
+  NextChainSeq();  // (it follows no draw)
+  g_chain_hint.seq = NextChainSeq();
+  g_chain_hint.changed[0] = g_chain_hint.changed[1] = ~uint64_t(0);
+  DrawStateLocked(bytes, call, &live);
+  g_chain_hint = {};
+  g_chain_seq = 0;
+  InputDoneLocked();
+}
+
+#if MF2_OLD_RENDER_PATH
+static bool g_pass_tried = false;  // NativePassDraw did not take the draw that DirectDraw makes now
+#endif
+
+// The draw itself, on the thread that makes it. False: inside the renderer's work already (the draw is queued).
+static bool DirectDraw(u32 device_va, const DrawCall &given) {
+  mf2::draw_cost::Span cost(mf2::draw_cost::kDraw);
+  auto *device = GuestPtr<d3d::Device>(device_va);
+  if (!device)
+    return true;
+  const render_thread::DirectScope renderer;
+  if (!renderer.Entered())
+    return false;
+#if MF2_OLD_RENDER_PATH
+  std::lock_guard chain(g_delta.mutex);
+#endif
+  DrawCall call = given;
+  call.native_name = mf2::native_device::g_draw_name;
+  call.native_base = mf2::native_device::g_draw_base;
+  if (NativeInputReady(device_va)) {
+    const InputScope input(g_native_input, device_va);
+    InputDraw(device, device_va, call, g_native_input);
+    return true;
+  }
+  ++g_device_draws[device_va != g_native_output.device];
+  if (NativeStateOn()) {
+    const NativeInput &in = DeviceInputLocked(reinterpret_cast<const u8 *>(device));
+    const InputScope input(in, device_va);
+    call.native_name = call.native_base = 0;
+    InputDraw(device, device_va, call, in);
+    return true;
+  }
+#if MF2_OLD_RENDER_PATH
+  if (!g_pass_tried && TryNative(device, call))
+    return true;
+  g_pass_tried = false;
+  call.native_tried = true;
+  cost.Next(mf2::draw_cost::kWhole);
+  struct WholeCost {
+    uint64_t start = mf2::draw_cost::g_on ? mf2::draw_cost::Now() : 0;
+    WholeCost() { mf2::draw_cost::g_mark_at = start, mf2::draw_cost::g_wait = 0; }
+    ~WholeCost() {
+      if (start)
+        mf2::draw_cost::Whole(mf2::draw_cost::g_vs, mf2::draw_cost::g_ps, mf2::draw_cost::Now() - start);
+    }
+  } whole_cost;
+  call.guest_bound = CaptureGuestBoundFetches(device_va);
+  if (!call.declaration_capture)
+    call.declaration_capture = CaptureNativeDeclaration(device_va);
+  SurfaceSnapshot surfaces;
+  SnapSurfaces(reinterpret_cast<const u8 *>(device), surfaces);
+  DirectDelta(device);
+  mf2::draw_cost::Mark(0);
+  const ScopedSurfaces scoped(surfaces);
+  mf2::renut_gpu::CountDrawSource(0);
+  if (ChainConstantsOn()) {
+    const ReplayConstants chain_constants{nullptr, ~uint64_t(0), ~uint64_t(0), &g_chain_vs_dirty, &g_chain_ps_dirty,
+                                          g_chain_id};
+    DrawStateLocked(g_delta_device, call, &chain_constants);
+  } else {
+    DrawStateLocked(g_delta_device, call);
+  }
+  g_chain_hint = {};
+#endif
+  return true;
+}
+
 uint32_t SnapshotDeltaChunkOffset(uint32_t chunk) { return DeltaChunkOffset(chunk); }
 
 void SnapshotDeltasNewFrame() {
@@ -1000,6 +1238,7 @@ std::string SnapshotDeltaReport() {
 // with (295 draws; the lines are still in the cache here); the main thread's work 29.69 / 29.53 ms (noise). Off.
 // mf2 (2026-12-12): and at the Ark (640 draws a frame, with mf2_renut_delta_masks): QueueDraw 3.73 ms a
 // frame with it, 3.59 without. Off.
+#if MF2_OLD_RENDER_PATH
 REXCVAR_DEFINE_BOOL(mf2_renut_delta_prefetch, false, "Game/Enhancements",
                     "Renut's renderer (bangaio-nx's, via FNXF XIII-2): a queued draw first asks for the device and "
                     "shadow lines its delta compares, so their cache misses overlap. A hint: the same data")
@@ -1015,6 +1254,7 @@ void PrefetchDeltaLines(u32 device_va) {
     __builtin_prefetch(g_delta.shadow + at);
   }
 }
+#endif
 
 // mf2_nx (2026-12-19): the draws queued so far (QueueDraw and QueueDeferredDraw), for the game-side pass diagnostics
 // (mf2_native_render.cpp, mf2_diag_pass_calls). A relaxed counter: the game's Render thread makes them all.
@@ -1022,6 +1262,10 @@ std::atomic<uint64_t> g_queued_draws{0};
 uint64_t QueuedDrawCount() { return g_queued_draws.load(std::memory_order_relaxed); }
 
 void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_index_bytes) {
+  // mf2_nx (2026-12-26): made from what the engine set (DirectDraw), or from the D3DDevice, which gets what it was not told.
+  const bool input = render_thread::Direct() && DeltasOn() && ChainConstantsOn() && NativeInputReady(device_va);
+  if (!input)
+    mf2::native_device::PayBound();
   g_queued_draws.fetch_add(1, std::memory_order_relaxed);
   // mf2 (2026-12-06, mf2_diag_main_phases): the time this takes on the main thread.
   struct Timed {
@@ -1031,19 +1275,32 @@ void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_
         mf2::main_phases::NoteQueue(mf2::main_phases::NowTicks() - t0);
     }
   } timed;
+#if MF2_OLD_RENDER_PATH
   static std::atomic<int8_t> prefetch_on{-1};  // mf2 (2026-12-06; mf2_nx 2026-12-16: mf2_once.h)
   const bool prefetch_deltas = mf2::OnceFlag(prefetch_on, [] { return REXCVAR_GET(mf2_renut_delta_prefetch); });
   if (prefetch_deltas && DeltasOn())
     PrefetchDeltaLines(device_va);
+#endif
   FlushDeferredVertices(device_va);
   RunReadyCallbacks();
+  if (render_thread::Direct() && DeltasOn() && DirectDraw(device_va, call))  // mf2_nx (2026-12-26, mf2_renut_direct)
+    return;
+  if (input)
+    mf2::native_device::PayBound();
   // mf2 (2026-10-20, from sa2-nx, mf2_renut_snapshot_deltas): made and queued under the chain's lock.
   std::unique_lock<std::mutex> chain;
   if (DeltasOn())
     chain = std::unique_lock<std::mutex>(g_delta.mutex);
-  DrawCapture *capture = DeltasOn() ? CaptureDelta(device_va, call) : Capture(device_va, call);
+#if MF2_OLD_RENDER_PATH
+  const bool deltas = DeltasOn() && !render_thread::Direct();  // (mf2_renut_direct's chain has no shadow: a whole copy)
+  DrawCapture *capture = deltas ? CaptureDelta(device_va, call) : Capture(device_va, call);
+#else
+  DrawCapture *capture = Capture(device_va, call);  // (from inside the renderer's own work: after it)
+#endif
   if (!capture)
     return;
+  capture->call.native_name = mf2::native_device::g_draw_name;  // mf2_nx (2026-12-26): the engine's own draw (0: another's)
+  capture->call.native_base = mf2::native_device::g_draw_base;
   if (call.up_vertices)
     capture->vertices.assign(call.up_vertices, call.up_vertices + up_vertex_bytes);
   if (call.up_indices)
@@ -1051,16 +1308,80 @@ void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_
   QueueCapture(capture);
 }
 
+// mf2_nx (2026-12-26): a draw of the engine's device object, made in the place of Direct3D's (cpu/mf2_native_device.cpp): its mesh
+// comes with it. False: not made (no object for its state yet, or it needs the whole way): Direct3D's draw, with the D3DDevice
+// brought up to date first.
+uint32_t NativeShadersForgotten() { return g_shaders_forgotten.load(std::memory_order_relaxed); }
+uint32_t NativeSampledSlots(uint32_t vs_va, uint32_t ps_va) {
+  if (!render_thread::Direct() || !State().host_ready)
+    return ~0u;
+  // Kept by the two addresses while no shader went (a scope counts as an item between two draws, and costs one's locks).
+  struct Kept {
+    u32 vs, ps, forgotten, slots;
+  };
+  static Kept kept[512];
+  Kept &k = kept[((vs_va * 0x9E3779B1u) ^ (ps_va * 0x85EBCA6Bu)) >> 23];
+  const u32 forgotten = g_shaders_forgotten.load(std::memory_order_relaxed);
+  if (k.vs == vs_va && k.ps == ps_va && k.forgotten == forgotten && vs_va)
+    return k.slots;
+  const render_thread::DirectScope renderer;
+  if (!renderer.Entered())
+    return ~0u;
+  const ShaderRecord *vs = FindShaderLocked(vs_va, RecordKind::VertexShader);
+  const ShaderRecord *ps = ps_va ? FindShaderLocked(ps_va, RecordKind::PixelShader) : nullptr;
+  if (!vs || !vs->entry || (ps_va && (!ps || !ps->entry)))
+    return ~0u;
+  k = {vs_va, ps_va, forgotten, vs->entry->textureFetchMask | (ps ? ps->entry->textureFetchMask : 0u)};
+  return k.slots;
+}
+bool NativePassDraw(uint32_t device_va, uint32_t primitive, int32_t base_vertex, uint32_t start_index, uint32_t count,
+                    uint64_t name, uint64_t base, const DrawMesh &mesh) {
+  if (!render_thread::Direct() || !DeltasOn() || !State().host_ready || IsRecordingCommandBuffer(device_va))
+    return false;
+  mf2::draw_cost::Span cost(mf2::draw_cost::kDraw);
+  auto *device = GuestPtr<d3d::Device>(device_va);
+  if (!device)
+    return false;
+  FlushDeferredVertices(device_va);
+  RunReadyCallbacks();
+  const render_thread::DirectScope renderer;
+  if (!renderer.Entered())
+    return false;
+#if MF2_OLD_RENDER_PATH
+  std::lock_guard chain(g_delta.mutex);
+#endif
+  DrawCall call;
+  call.primitive = primitive;
+  call.indexed = true;
+  call.base_vertex = base_vertex;
+  call.start_index = start_index;
+  call.count = count;
+  call.native_name = name;
+  call.native_base = base;
+  call.mesh = &mesh;
+  if (NativeInputReady(device_va)) {
+    const InputScope input(g_native_input, device_va);
+    g_queued_draws.fetch_add(1, std::memory_order_relaxed);
+    InputDraw(device, device_va, call, g_native_input);
+    return true;
+  }
+#if MF2_OLD_RENDER_PATH
+  g_pass_tried = true;
+#endif
+  return false;
+}
+
 void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes) {
   g_queued_draws.fetch_add(1, std::memory_order_relaxed);
   FlushDeferredVertices(device_va);
   RunReadyCallbacks();
+#if MF2_OLD_RENDER_PATH
   // mf2 (2026-10-20, from futari-nx, mf2_renut_deferred_chain): a Begin*Vertices draw of the chain too. Made under
   // the chain's lock and queued by FlushDeferredVertices under it as well, before any other draw of the device is made
   // (every hook flushes its device's deferred draw first), so the render thread still applies the chain in order. A
   // recorded op made meanwhile (NewOp: ForgetSnapshotDeltas) only makes the next capture a whole one, queued after this
   // draw. A draw that will not be queued (no scratch) stays a whole capture outside the chain.
-  if (DeltasOn() && DeferredChainOn() && scratch) {
+  if (DeltasOn() && DeferredChainOn() && scratch && !render_thread::Direct()) {
     std::unique_lock<std::mutex> chain(g_delta.mutex);
     {
       std::lock_guard lock(g_deferred_mutex);
@@ -1082,6 +1403,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
     g_deferred_count.store(g_deferred.size(), std::memory_order_release);
     return;
   }
+#endif
   DrawCapture *capture = nullptr;
   {
     // mf2 (from sa2-nx) (mf2_renut_snapshot_deltas): a whole capture (queued later than made: outside the chain), whose dirty
@@ -1133,11 +1455,22 @@ void FlushDeferredVertices(u32 device_va) {
 
 void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float color[4], float depth,
                 u32 stencil) {
+  if (!NativeInputReady(device_va))
+    mf2::native_device::PayBound();  // mf2_nx (2026-12-26)
   FlushDeferredVertices(device_va);
   RunReadyCallbacks();
   const auto *device = GuestPtr<const u8>(device_va);
   if (!device)
     return;
+  if (render_thread::Direct()) {  // mf2_nx (2026-12-26): at once, no copy of the device
+    if (const render_thread::DirectScope renderer; renderer.Entered()) {
+      SurfaceSnapshot now;
+      SnapSurfaces(device, now);
+      const ScopedSurfaces surfaces(now);
+      ClearStateLocked(device, flags, rect, color, depth, stencil);
+      return;
+    }
+  }
   DrawCapture *args = g_capture_pool.Take();  // mf2 (2026-10-19): pooled, see DrawCapture
   args->state.assign(device, device + d3d::kDeviceSnapshotSize);
   SnapSurfaces(device, args->surfaces);  // mf2
@@ -1158,11 +1491,24 @@ void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float col
 void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 dest_texture_va,
                   i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
                   const float clear_color[4], float clear_depth, u32 clear_stencil) {
+  if (!NativeInputReady(device_va))
+    mf2::native_device::PayBound();  // mf2_nx (2026-12-26)
   FlushDeferredVertices(device_va);
   RunReadyCallbacks();
   const auto *device = GuestPtr<const u8>(device_va);
   if (!device)
     return;
+  if (render_thread::Direct()) {  // mf2_nx (2026-12-26): at once, no copy of the device
+    if (const render_thread::DirectScope renderer; renderer.Entered()) {
+      SurfaceSnapshot now;
+      SnapSurfaces(device, now);
+      const ScopedSurfaces surfaces(now);
+      const auto *header = GuestPtr<const d3d::BaseTexture>(dest_texture_va);
+      ResolveStateLocked(device, flags, source_rect, dest_texture_va, header ? &header->Format : nullptr, dest_x, dest_y, dest_level, dest_slice,
+                         clear_color, clear_depth, clear_stencil);
+      return;
+    }
+  }
   // The destination header as it is now: the game often builds it on the
   // stack (as for recorded resolves).
   DrawCapture *args = g_capture_pool.Take();  // mf2 (2026-10-19): pooled, see DrawCapture

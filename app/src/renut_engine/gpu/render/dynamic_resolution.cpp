@@ -80,7 +80,7 @@ bool Fsr3On();  // render/fsr3.cpp
 
 float g_drs_factor = 1.0f;
 // mf2_nx (2026-12-19): the frame's scene lines as drawn (9 x the level's m; 0 without dynamic resolution), for other
-// threads (DrsDrawnLines: cpu/mf2_native_render.cpp's mf2_cull_small_pixels).
+// threads (DrsDrawnLines).
 std::atomic<uint32_t> g_drawn_lines{0};
 
 namespace {
