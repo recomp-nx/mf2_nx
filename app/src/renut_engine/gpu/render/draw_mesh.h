@@ -42,6 +42,7 @@ struct NativeInput {
   uint32_t states = 0;
   uint32_t depth_control = 0, color_control = 0, mode_control = 0, vte_control = 0, blend_control = 0, color_mask = 0;
   uint32_t stencil_ref_mask = 0, stencil_ref_mask_bf = 0, aa_mask = 0, half_pixel = 0, point_size = 0, point_min_max = 0;
+  uint32_t clip_control = 0;  // the planes on, a bit each
   float blend[4] = {}, alpha_ref = 0.0f, bias_scale = 0.0f, bias_offset = 0.0f;
   void (*make_states)() = nullptr;
   bool (*make_textures)(uint32_t slots) = nullptr;

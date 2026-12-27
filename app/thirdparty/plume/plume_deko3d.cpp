@@ -2465,6 +2465,17 @@ namespace plume {
                 }
             }
         }
+        // mf2_nx (2026-12-27): a draw with a clip plane (plume_deko3d_spec_defaults.h).
+        bool clipPlane = false;
+        if (shader->stage == DkStage_Vertex) {
+            for (uint32_t i = 0; i < specConstantsCount; i++)
+                clipPlane |= specConstants[i].index == kDeko3DClipPlaneId && specConstants[i].value;
+            if (clipPlane) {
+                specKey = mixHash(specKey, &kDeko3DClipPlaneId, sizeof(kDeko3DClipPlaneId));
+                values.insert(std::find_if(values.begin(), values.end(), [](const auto &v) { return v.first > kDeko3DClipPlaneId; }),
+                              {kDeko3DClipPlaneId, 1u});
+            }
+        }
         {
             std::lock_guard<std::mutex> lock(shader->mutex);
             auto it = shader->known.find(specKey);
@@ -2490,6 +2501,8 @@ namespace plume {
                 source += defines;
                 source.append(shader->glsl, nl + 1, std::string::npos);
             }
+            if (clipPlane)
+                Deko3DAddClipPlane(source);
             haveSource = true;
             return true;
         };
@@ -2500,7 +2513,7 @@ namespace plume {
             makeSource();
             key = fnv1a64(source.data(), source.size());
         }
-        else if (defines.empty()) {
+        else if (values.empty()) {
             key = shader->textKey;
         }
         else if (!(shader->variantKey && shader->variantKey(values, key))) {
@@ -2524,7 +2537,7 @@ namespace plume {
         if (variant == nullptr) {
             std::vector<uint8_t> dksh;
             bool have = false;
-            if (defines.empty() && !shader->defaultDksh.empty()) {
+            if (values.empty() && !shader->defaultDksh.empty()) {
                 dksh = shader->defaultDksh;
                 have = true;
             }
@@ -2540,7 +2553,7 @@ namespace plume {
             // mf2 (2026-10-24): a shader made from its metadata: its variant from the shader's front end (the late
             // path, keyed by the text's key) before its text is read; the text only when that cannot give it.
             bool lateTried = false;
-            if (!have && !haveSource && !shader->plainUam && !values.empty() && g_lateCompile) {
+            if (!have && !haveSource && !shader->plainUam && !values.empty() && !clipPlane && g_lateCompile) {
                 lateTried = true;
                 std::string log;
                 bool needsSource = false;
@@ -2562,7 +2575,7 @@ namespace plume {
                 if (!makeSource()) {
                     return nullptr;  // no text to compile: looked up again next time
                 }
-                else if (!compile(shader->stage, &source, dksh, log, &fast, lateTried ? 0 : shader->textKey, &values,
+                else if (!compile(shader->stage, &source, dksh, log, &fast, lateTried || clipPlane ? 0 : shader->textKey, &values,
                                   shader->plainUam)) {
                     g_deko3dStats.shaderCompileFailures++;
                     static std::atomic<uint32_t> logged{0};

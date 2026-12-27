@@ -234,6 +234,7 @@ inline uint32_t RenderStateOf(const uint8_t *base, uint32_t object, uint32_t sta
   const uint32_t v = Get32(base, object + kRenderStates + 16 * state);
   return v == kUnset ? Get32(base, kStateDefaults + 12 * state) : v;
 }
+constexpr uint32_t kClipPlaneEnable = 43;
 uint32_t g_stale_fetch = ~0u;  // slots whose words in g_native_input are to be made anew
 bool g_stale_states = true;    // the same for its states
 inline uint64_t Part(uint32_t state, uint32_t value) {
@@ -1033,6 +1034,7 @@ void MakeStates() {
   in.mode_control = (Get32(base, device + 10568) & ~0x00209FFFu) | bits(14, 3, 0) | bits(13, 8, 3) |
                     (slope != 0.0f || offset != 0.0f ? 0x1800u : 0u) | bits(48, 1, 15) | bits(82, 1, 21);
   in.vte_control = rs(76) ? 1087u : 1024u;
+  in.clip_control = rs(kClipPlaneEnable) & 63u;
   // Blending: on, the alpha's own factors or the colour's for it too.
   const uint32_t w = bits(18, 5, 0) | bits(20, 3, 5) | bits(19, 5, 8) | bits(21, 5, 16) | bits(23, 3, 21) | bits(22, 5, 24);
   if (!(rs(15) & 1))

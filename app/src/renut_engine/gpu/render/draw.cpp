@@ -368,10 +368,19 @@ REXCVAR_DEFINE_BOOL(mf2_fence_waits_exports, true, "Game/Renut",
                     "as the render thread has read the work, as before (the game could then write memory a late GPU "
                     "copy overwrote)");
 REXCVAR_DEFINE_BOOL(mf2_frame_dump, false, "Game/Renut",
-                    "mf2 diagnostic: ZL + ZR pressed together dumps the next frame to frame_dump/frame_N next "
+                    "mf2 diagnostic: ZL + ZR pressed together (mf2_frame_dump_combo), or a file named frame_dump_now put next "
+                    "to the executable (removed as it is seen), dumps the next frame to frame_dump/frame_N next "
                     "to the executable: draws.txt (every draw's shaders, targets, state and textures) and every "
                     "texture a draw samples (GPU-written ones and, since 2026-10-27, the game's art), as read back "
                     "from the GPU, again whenever a resolve changed it (tex_<va>_d<draw>.bin). Slow while it writes");
+REXCVAR_DEFINE_BOOL(mf2_frame_dump_combo, true, "Game/Renut",
+                    "mf2_frame_dump diagnostic (mf2_nx 2026-12-27): false: ZL + ZR does not start a dump, only the file "
+                    "frame_dump_now does");
+REXCVAR_DEFINE_BOOL(mf2_frame_dump_fast_draws, true, "Game/Renut",
+                    "mf2_frame_dump diagnostic (mf2_nx 2026-12-27): true: the dumped frame is drawn as any other, its fast draws "
+                    "(native_state.inl) too; those end in \"| fast\" and have the constants the GPU holds, not the engine's. false: every "
+                    "draw of it goes the whole way (what a fast draw does wrong is not in the dump then: both compared show it). The "
+                    "textures' readbacks between the draws make the GPU's state anew: mf2_frame_dump_at_end or no textures for none of that");
 REXCVAR_DEFINE_BOOL(mf2_repeat_draw_fast, true, "Game/Renut",
                     "mf2 (2026-11-14, from another port's repeat fast path): a "
                     "draw that only repeats the draw before it with other float constants (the same mesh placed "
@@ -684,6 +693,7 @@ struct SharedConstants {
   // textures resolved from the dynamic-resolution targets (shader_common_glsl.h g_DrsStep: their descriptor index has
   // the level's code at kDrsCodeShift, dynamic_resolution.h).
   float drs_step;
+  // (mf2_nx, 2026-12-27: a draw with a clip plane, which has no motion, has the plane in these four words: constant 915's shaders read it there.)
   // 1360, mf2 (2026-11-06, motion vectors for FSR 3; shader_common_glsl.h g_FnxfMotion / g_FnxfJitter,
   // nx_shaders/xenos_glsl.cpp MotionVectorPass): bit 0 the vertex shader runs with the previous frame's constants too
   // (UBO 4) and the pixel shader writes the motion; bit 1 shows it as the colour; bit 2 adds the jitter (clip space).
@@ -734,6 +744,7 @@ void InputStates() {
   g_in_control.ColorControl = in.color_control;
   g_in_control.ModeControl = in.mode_control;
   g_in_control.VteControl = in.vte_control;
+  g_in_control.ClipControl = in.clip_control;
   g_in_control.BlendControl0 = in.blend_control;
   g_in_control.BlendControl1 = in.blend_control;
   g_in_control.BlendControl2 = in.blend_control;
@@ -807,6 +818,7 @@ struct ConstantUpload {
   uint64_t replay = 0;
   // mf2 (mf2_gpu_literals_cbuf): the shader whose literal registers alloc holds (UploadFloatConstants).
   const ShaderCacheEntry *literals = nullptr;
+  float literal_scale = 1.0f;  // mf2_nx (2026-12-27): and the g_literal_scale they were written with
   // mf2 (2026-10-19, mf2_deko3d_push_constants): the registers of the pushed uniform buffer that hold
   // 'literals''s literal values (cleared where a group update overwrites one).
   u32 literal_regs[8] = {};
@@ -2824,6 +2836,38 @@ FloatConstants DrawFloatConstants(const u8 *state, const ReplayConstants *replay
 // Bit 63 - group, as in m_Pending.
 constexpr u32 kConstantGroupBytes = 4 * 16;
 
+// mf2_nx (2026-12-27): the materials' shadow filter turns its samples in each pixel by an angle of 8.1 x + 5.7 y, x and y the pixel's place on
+// the 1280x720 screen. With the scene drawn at another size a pixel is another step (1.25 at 576 lines), and the angles of neighbours
+// line up: stripes on every soft shadow, others at each size (at 648 lines nearly upright ones, 7 pixels apart; the user's pictures).
+// The two numbers times the draw's scale: a pixel's step is the 720-line one at every size. Smaller than the screen, that pattern is enlarged
+// with the picture and seen again (594 lines): there the step is another one, 45 and 75 degrees, of all the one that leaves the least after the
+// enlarging. The upscaler (Lanczos-2) keeps a mirrored copy of a fine pattern, and the two together are stripes when the pattern is nearly two
+// pixels fine in one direction: this one is not. They are literals of 18 of the 163 shaders of a frame, always next to each other in one
+// register, and nothing else has them.
+float g_literal_scale = 1.0f;  // the draw's SharedConstants::resolution_scale
+struct LiteralValue {
+  u32 value[4];
+  explicit LiteralValue(const ShaderLiteral &l) {
+    std::memcpy(value, l.value, sizeof(value));
+    if (g_literal_scale == 1.0f)
+      return;
+    constexpr u32 kX = 0x4101999Au, kY = 0x40B66666u;  // 8.1, 5.7
+    const bool smaller = g_literal_scale < 1.0f;
+    const u32 x = std::bit_cast<u32>((smaller ? 0.7853982f : 8.1f) * g_literal_scale);
+    const u32 y = std::bit_cast<u32>((smaller ? 1.3089969f : 5.7f) * g_literal_scale);
+    for (u32 i = 0; i < 3; ++i)
+      if ((value[i] == kX && value[i + 1] == kY) || (value[i] == kY && value[i + 1] == kX)) {
+        const bool first = value[i] == kX;
+        value[i] = first ? x : y;
+        value[i + 1] = first ? y : x;
+        return;
+      }
+  }
+};
+inline bool LiteralsHeld(const ConstantUpload &last, const ShaderCacheEntry *literals) {
+  return last.literals == literals && last.literal_scale == g_literal_scale;
+}
+
 // The groups holding a register the shader reads.
 uint64_t UsedGroups(const u32 used[8]) {
   uint64_t groups = 0;
@@ -2892,7 +2936,7 @@ UploadAllocation UploadFloatConstants(const FloatConstants &constants, const u32
   // literal values, as the console's Direct3D loads them at SetShader. An upload holding another shader's (or none) is
   // not reused for it.
   const ShaderCacheEntry *literals = entry && entry->literalCount ? entry : nullptr;
-  bool reuse = bool(last.alloc) && (!literals || last.literals == literals);
+  bool reuse = bool(last.alloc) && (!literals || LiteralsHeld(last, literals));
   for (u32 word = 0; reuse && word < 8; ++word)
     reuse = !(used[word] & ~last.valid[word]);
   // Within the replay that last matched 'last', only groups written since can
@@ -2966,12 +3010,13 @@ UploadAllocation UploadFloatConstants(const FloatConstants &constants, const u32
   // mf2 (mf2_gpu_literals_cbuf): the literal registers, after the groups (a group may hold one). They are not
   // the device's values: out of 'valid', so a shader reading them as registers takes a new upload.
   last.literals = literals;
+  last.literal_scale = g_literal_scale;
   if (literals) {
     for (u32 i = 0; i < literals->literalCount; ++i) {
       const ShaderLiteral &l = g_shaderLiterals[literals->literalOffset + i];
       if (l.reg >= 256)
         continue;
-      std::memcpy(out + l.reg * 16, l.value, 16);
+      std::memcpy(out + l.reg * 16, LiteralValue(l).value, 16);
       last.valid[l.reg / 32] &= ~(1u << (l.reg % 32));
     }
   }
@@ -3042,7 +3087,8 @@ void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &con
   const ShaderCacheEntry *literals = entry && entry->literalCount ? entry : nullptr;
   // The shader's literal registers, when the buffer holds them (literal_regs is exactly one shader's): a shader that
   // indexes reads every register, its literal ones included, and those hold the literal, not the device's bytes.
-  const u32 *own_literals = literals && last.literals == literals ? last.literal_regs : nullptr;
+  const bool literals_held = LiteralsHeld(last, literals);
+  const u32 *own_literals = literals && literals_held ? last.literal_regs : nullptr;
   const bool tracked = constants.replay && last.replay == constants.replay;
   const uint64_t dirty = tracked ? *constants.dirty : ~uint64_t(0);
   // The groups to update (bit 63 - group, as UsedGroups).
@@ -3110,8 +3156,8 @@ void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &con
   // The literal registers: after the groups (a group may hold one, and its update overwrote it).
   if (overwrote_literal && last.literals != literals)
     last.literals = nullptr;  // another shader's literals, no longer all in place
-  if (literals && (last.literals != literals || overwrote_literal)) {
-    if (last.literals != literals) {
+  if (literals && (!literals_held || overwrote_literal)) {
+    if (!literals_held) {
       // Another shader's literal registers left in the buffer are out of 'valid' already; literal_regs is this one's.
       for (u32 &word : last.literal_regs)
         word = 0;
@@ -3120,12 +3166,13 @@ void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &con
       const ShaderLiteral &l = g_shaderLiterals[literals->literalOffset + i];
       if (l.reg >= 256)
         continue;
-      plume::Deko3DPushUniform(cmd, ubo, kFloatConstantsUboBytes, l.reg * 16, l.value, 16);
+      plume::Deko3DPushUniform(cmd, ubo, kFloatConstantsUboBytes, l.reg * 16, LiteralValue(l).value, 16);
       pushed_bytes += 16;
       last.valid[l.reg / 32] &= ~(1u << (l.reg % 32));
       last.literal_regs[l.reg / 32] |= 1u << (l.reg % 32);
     }
     last.literals = literals;
+    last.literal_scale = g_literal_scale;
   }
   // The replay's writes from here: the next draw of this replay skips a valid group the replay has not written since,
   // so 'valid' keeps only registers that hold the device's bytes now: those of the groups pushed, those this draw
@@ -3177,7 +3224,7 @@ void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &con
 // What is dirty but not the shader's stays dirty, for the next draw it looks at.
 inline bool FloatsHeld(const ConstantUpload &last, const u32 *used, const ShaderCacheEntry *entry, uint64_t replay, const uint64_t *dirty) {
   return last.held_used == used && replay && last.replay == replay && !(*dirty & last.held_groups) &&
-         (!entry || !entry->literalCount || last.literals == entry) && !mf2::renut_gpu::PushConstantsVerifyOn();
+         (!entry || !entry->literalCount || LiteralsHeld(last, entry)) && !mf2::renut_gpu::PushConstantsVerifyOn();
 }
 
 // SharedConstants: the lines that differ from what the buffer holds.
@@ -3261,6 +3308,22 @@ void PushSharedFirstVertex(plume::RenderCommandList *cmd, u32 first_vertex) {
     pushed_bytes = n;
   }
   mf2::renut_gpu::CountPushedConstants(pushed_bytes, 1);
+}
+// mf2_nx (2026-12-27): the engine's clip plane as it is now in the D3DDevice, into the vector constant 915's shaders read (the motion words), when
+// the GPU holds another: after a native draw's own shared constants, which do not have it.
+constexpr u32 kClipDraw = 0x1000u;  // PipelineKey::reserved
+void PushClipPlane(plume::RenderCommandList *cmd, const u8 *device_state) {
+  constexpr u32 kAt = u32(offsetof(SharedConstants, motion));
+  static_assert(kAt == 85 * 16 && sizeof(SharedConstants) == 86 * 16);
+  u32 plane[4];
+  std::memcpy(plane, device_state + offsetof(d3d::Device, m_ClipPlanes), sizeof(plane));
+  for (u32 &word : plane)
+    word = __builtin_bswap32(word);
+  u8 *held = reinterpret_cast<u8 *>(&g_bound.pushed_shared) + kAt;
+  if (std::memcmp(held, plane, sizeof(plane)) == 0)
+    return;
+  std::memcpy(held, plane, sizeof(plane));
+  plume::Deko3DPushUniform(cmd, g_pushed_buffers.address + kPushedSharedOffset, u32(sizeof(SharedConstants)), kAt, plane, sizeof(plane));
 }
 #endif  // PLUME_DEKO3D
 
@@ -8377,7 +8440,7 @@ bool ExportTargetsLocked(Targets &t) {
 }
 
 void FrameDumpDrawLocked(const GuestDevice &device, const DrawCall &call, const ShaderRecord *vs,
-                         const ShaderRecord *ps, const Targets &t, u32 texture_mask) {
+                         const ShaderRecord *ps, const Targets &t, u32 texture_mask, bool fast = false) {
   if (!FrameDumpOn())
     return;
   const d3d::Device &dev = device.dev();
@@ -8451,7 +8514,7 @@ void FrameDumpDrawLocked(const GuestDevice &device, const DrawCall &call, const 
       }
     }
   }
-  line += '\n';
+  line += fast ? " | fast\n" : "\n";
   std::fputs(line.c_str(), g_dump.file);
   FrameDumpShaderLocked(vs);
   FrameDumpShaderLocked(ps);
@@ -9944,7 +10007,8 @@ bool MeshPlainModesLocked() {
   const uint64_t now = TextureFrameLocked();
   if (now != frame) {
     frame = now;
-    plain = !gpu_profile::Timed() && !FrameDumpOn() && !FlatProbeOn() && !WatchOn() && MotionMode() == 0 &&
+    const bool dump = FrameDumpOn();  // (opens the dump, or ends it)
+    plain = !gpu_profile::Timed() && !(dump && !REXCVAR_GET(mf2_frame_dump_fast_draws)) && !FlatProbeOn() && !WatchOn() && MotionMode() == 0 &&
             // mf2_nx (2026-12-24): with dynamic resolution or a 1920x1080 output too: a promotion is made only by the draw
             // that begins the output phase (the HUD's first, whose shaders are not the draw's before it) and by those
             // after it (below); the factor, the targets' sizes and the scene draws' count the mesh repeat has itself.
@@ -9999,8 +10063,7 @@ int MeshRepeatDrawLocked(const u8 *device_state, const DrawCall &call, const Rep
         std::memcmp(now + streams_at + 64, m.words + streams_at + 64, sizeof(m.words) - streams_at - 64) != 0)
       return -4;
   }
-  if (!MeshPlainModesLocked() || g_dump.probe_target || g_dump.depth_target || g_dump.colour_target ||
-      !g_dump.pending.empty())
+  if (!MeshPlainModesLocked() || g_dump.active)
     return -5;
   // The targets, the key and the framebuffer: as their memos' hits test.
   const uint64_t surface_epoch = SurfaceEpochLocked();
@@ -11478,6 +11541,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
 #else
   constexpr bool pushed = false;
 #endif
+  g_literal_scale = sc.resolution_scale;
   UploadAllocation vs_alloc, ps_alloc;
   if (pushed) {
 #if defined(PLUME_DEKO3D)
@@ -11513,6 +11577,19 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   }
 #endif
   MotionPrepareLocked(device, call, vs, ps, *declaration, vs_constants, vs_used, targets, sc);  // mf2 (2026-11-06)
+  // mf2_nx (2026-12-27): the engine's clip plane (0, in clip space): a mirror's, which cuts away what is between its camera and the glass (the
+  // room behind the wall it hangs on). A draw's object (native_state.inl) has none of it: the plane is new in every frame (PushClipPlane).
+  const bool clip_plane = IsDeko3D() && (u32(ControlOf(device.dev()).ClipControl) & 1u) && !sc.motion;
+  if (clip_plane) {
+    static_assert(offsetof(SharedConstants, motion) == 85 * 16 && offsetof(SharedConstants, jitter) + sizeof(sc.jitter) == 86 * 16);
+    for (u32 i = 0; i < 4; ++i) {
+      const u32 word = device.U32(u32(offsetof(d3d::Device, m_ClipPlanes)) + 4 * i);
+      std::memcpy(reinterpret_cast<u8 *>(&sc.motion) + 4 * i, &word, 4);
+    }
+    if (g_dump.file)
+      std::fprintf(g_dump.file, "    clip plane %g %g %g %g (draw %u)\n", device.F32(0x2820), device.F32(0x2824), device.F32(0x2828),
+                   device.F32(0x282C), g_dump.draw);
+  }
   UploadAllocation sc_alloc;
   if (pushed) {
 #if defined(PLUME_DEKO3D)
@@ -11618,7 +11695,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // 914's bit 2 (reserved bit 10; render/pipeline.cpp gives the shaders the constant), set for a draw whose motion
   // word is (MotionPrepareLocked: a scene draw with FSR 3.1 on). After the reuse block: its keys are kept without the
   // bit.
-  key.reserved = (key.reserved & ~0x700u) | (sc.motion ? 0x400u : 0u);
+  key.reserved = (key.reserved & ~0x1700u) | (clip_plane ? 0x1000u : sc.motion ? 0x400u : 0u);
   if (DiagCountsOn()) {  // mf2 (2026-10-20, from sa2-nx, mf2_renut_lean_diagnostics)
     // mf2 (package 28, a census): draws that write no colour, nothing at all, or part of a target's channels.
     const u32 used_mask = key.color_count ? key.color_mask & ((1u << (4 * key.color_count)) - 1u) : 0u;
@@ -11780,7 +11857,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   }
   // mf2 (2026-11-06, mf2_motion_vectors): a scene draw with its motion (MotionPrepareLocked), not blended
   // and writing depth, writes the motion target (BindTargets); blended ones (effects) leave it.
-  const bool motion_write = (sc.motion & 1u) && key.color_count &&
+  const bool motion_write = !clip_plane && (sc.motion & 1u) && key.color_count &&
                             (key.blend_control[0] & 0x1FFF1FFF) == 0x00010001 && (key.depth_control & 2) &&
                             (key.depth_control & 4);
   // mf2 (2026-11-08, mf2_lazy_resolve_mips): host levels made now for textures this draw samples into a

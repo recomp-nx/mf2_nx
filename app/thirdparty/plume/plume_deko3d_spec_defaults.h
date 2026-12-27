@@ -21,6 +21,16 @@
 
 namespace plume {
 
+// mf2_nx (2026-12-27): constant 915, in no shader's text: a vertex shader's form for a draw with a user clip plane (Direct3D's plane 0, in clip
+// space, in the shared constants' vector 85). Only this form has the line, so that every other shader's text (its key) is as it was.
+constexpr uint32_t kDeko3DClipPlaneId = 915;
+inline void Deko3DAddClipPlane(std::string &glsl) {
+    const size_t end = glsl.rfind('}');  // main's
+    if (end != std::string::npos)
+        glsl.insert(end, "    gl_ClipDistance[0] = dot(gl_Position, uintBitsToFloat(g_UboShared.v[85]));\n"
+                         "    gl_ClipDistance[1] = gl_ClipDistance[2] = gl_ClipDistance[3] = gl_ClipDistance[0];\n");
+}
+
 inline std::vector<std::pair<uint32_t, uint32_t>> Deko3DParseSpecDefaults(const std::string &glsl) {
     std::vector<std::pair<uint32_t, uint32_t>> out;
     // The stage the text is: its "#define MF2_STAGE_PIXEL" / "_VERTEX" line (none: every section counts).

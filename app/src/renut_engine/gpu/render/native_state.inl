@@ -247,6 +247,8 @@ void NativeStateNote(uint64_t name, uint64_t base, bool plain, const GuestDevice
     ++(name ? st.left : st.unnamed);
     return;
   }
+  if (now.key.reserved & kClipDraw)
+    std::memset(&now.sc.motion, 0, 16);  // the clip plane: each draw's own (PushClipPlane)
   NativeStateStamp(now);
   NativeStateStampTextures(device, now);
   now.prebuild_epoch = PrebuildEpochLocked();
@@ -491,6 +493,7 @@ void PushRange(plume::RenderCommandList *cmd, const u8 *constants, ConstantUploa
 void NativeFloats(plume::RenderCommandList *cmd, NativeState &o, const u8 *device_state, const ReplayConstants &constants) {
   constexpr u32 kVs = u32(offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, VertexShaderF));
   constexpr u32 kPs = u32(offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, PixelShaderF));
+  g_literal_scale = o.sc.resolution_scale;
   g_native_draws.ranges += g_constant_range_count;
   for (u32 i = 0; i < g_constant_range_count; ++i) {
     const ConstantRange &r = g_constant_ranges[i];
@@ -763,6 +766,42 @@ inline bool NativeGeometry(const NativeState &o, const GuestDevice &device, cons
   return PrepareGeometry(device, call, g);
 }
 
+// A frame dump's textures to be read back before the next draw (at the frame's end otherwise).
+inline bool NativeDumpReadsLocked() { return !g_dump.pending.empty() && !REXCVAR_GET(mf2_frame_dump_at_end); }
+// Before a native draw of a dumped frame: what the draw before left to be read back. That submits the list: nothing is bound after it.
+void NativeDumpBeforeLocked() {
+  const bool on = FrameDumpOn();
+  if (on && !g_dump.probe_target && !g_dump.depth_target && !g_dump.colour_target && !NativeDumpReadsLocked())
+    return;
+  if (on)
+    FrameDumpFlushLocked();
+  g_native_last.serial = 0;
+}
+// A native draw's lines in a frame dump (mf2_frame_dump_fast_draws): the object's shaders and targets, the engine's states and textures, and the
+// constants as the GPU holds them, all of them pushed.
+void NativeDumpDrawLocked(const NativeState &o, const GuestDevice &device, const DrawCall &call) {
+  InputStates();
+  if (g_in->make_textures)
+    g_in->make_textures(~0u);
+  if (g_in->make_streams)
+    g_in->make_streams();
+  FrameDumpDrawLocked(device, call, o.vs, o.ps, o.targets, o.texture_mask, true);
+  if (!g_dump.active || !g_dump.file)
+    return;
+  static constexpr u32 kAll[8] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+  FloatConstants vs, ps;
+  vs.state = g_bound.pushed_vs.bytes, ps.state = g_bound.pushed_ps.bytes;
+  g_decl_va = device.Declaration(), g_decl_source = 1, g_decl_vs = o.vs;
+  FrameDumpStreamsLocked(device, *o.declaration, GpuStreams{}, vs, o.vs->entry ? o.vs->entry->floatConstants : kAll);
+  FrameDumpMeshLocked(device, call, *o.declaration, o.vs);
+  FrameDumpPixelConstantsLocked(o.ps, ps);
+  if (o.key.reserved & kClipDraw) {
+    float plane[4];
+    std::memcpy(plane, &g_bound.pushed_shared.motion, sizeof(plane));
+    std::fprintf(g_dump.file, "    clip plane %g %g %g %g (draw %u)\n", plane[0], plane[1], plane[2], plane[3], g_dump.draw);
+  }
+}
+
 // The mesh and the draw call, all else bound.
 bool NativeMesh(NativeState &o, const GuestDevice &device, const DrawCall &call, const Geometry &geometry,
                 plume::RenderCommandList *cmd, const PreparedMesh *mesh) {
@@ -831,9 +870,13 @@ bool NativeRepeatLocked(const u8 *device_state, const DrawCall &call, const Repl
   PushSharedFirstVertex(cmd, geometry.first_vertex);
   if (NativeCheckOn()) [[unlikely]]
     o.sc.tessellation[3] = geometry.first_vertex, NativeCheckShared(o);
+  if (o.key.reserved & kClipDraw) [[unlikely]]
+    PushClipPlane(cmd, device_state);
   cost.Next(mf2::draw_cost::kStreams);
   if (DiagCountsOn())
     mf2::renut_gpu::CountDrawKind(o.kind[0], o.kind[1], o.kind[2], o.kind[3]);
+  if (g_dump.active) [[unlikely]]
+    NativeDumpDrawLocked(o, device, call);
   if (!NativeMesh(o, device, call, geometry, cmd, mesh))
     return true;
   drawn = true;
@@ -1034,10 +1077,14 @@ bool NativeSiblingLocked(const u8 *device_state, const DrawCall &call, const Rep
   PushSharedConstants(cmd, o.sc, (l.pushes == g_shared_pushes ? kRestLines | (o.null_lines & l.null_lines) : 0u) | NativeUnreadLines(o));
   if (NativeCheckOn()) [[unlikely]]
     NativeCheckShared(o);
+  if (o.key.reserved & kClipDraw) [[unlikely]]
+    PushClipPlane(cmd, device_state);
   g_held_fetch_slots_zero = true;
   cost.Next(mf2::draw_cost::kStreams);
   if (DiagCountsOn())
     mf2::renut_gpu::CountDrawKind(o.kind[0], o.kind[1], o.kind[2], o.kind[3]);
+  if (g_dump.active) [[unlikely]]
+    NativeDumpDrawLocked(o, device, call);
   if (!NativeMesh(o, device, call, geometry, cmd, mesh))
     return true;
   drawn = true;
@@ -1079,7 +1126,7 @@ int NativeStateDrawLocked(const u8 *device_state, const DrawCall &call, const Re
                        g_bound.generation == g_native_last.generation && g_native_last.frame == frame && !(g_native_off & 2);
   g_native_draws.follows += follows;
   if (!follows) {
-  if (!MeshPlainModesLocked() || g_dump.probe_target || g_dump.depth_target || g_dump.colour_target || !g_dump.pending.empty() ||
+  if (!MeshPlainModesLocked() || g_dump.probe_target || g_dump.depth_target || g_dump.colour_target || NativeDumpReadsLocked() ||
       !g_depth_watch.empty() || !g_early_fsr.resolves.empty() || !mf2::renut_gpu::PushPointOnly() || gpu_profile::Timed())
     return -4;
   if (g_mf2_final_pass_frame == frame || (OutputPromotionOn() && g_output_copied_frame == frame))
@@ -1210,6 +1257,8 @@ int NativeStateDrawLocked(const u8 *device_state, const DrawCall &call, const Re
   PushSharedConstants(cmd, o.sc, same | NativeUnreadLines(o));
   if (NativeCheckOn()) [[unlikely]]
     NativeCheckShared(o);
+  if (o.key.reserved & kClipDraw) [[unlikely]]
+    PushClipPlane(cmd, device_state);
   g_held_fetch_slots_zero = true;
   mf2::renut_gpu::CountSharedConstants(false);
   if (DiagCountsOn())
@@ -1268,6 +1317,8 @@ int NativeStateDrawLocked(const u8 *device_state, const DrawCall &call, const Re
   }
   std::fill(std::begin(g_bound.constant_sets), std::end(g_bound.constant_sets), nullptr);
   cost.Next(mf2::draw_cost::kStreams);
+  if (g_dump.active) [[unlikely]]
+    NativeDumpDrawLocked(o, device, call);
   if (!NativeMesh(o, device, call, geometry, cmd, mesh))
     return 0;
   l.pushes = g_shared_pushes;
@@ -1346,6 +1397,8 @@ bool NativeStateOn() { return true; }
 #endif
 
 bool NativeRepeatDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants &constants) {
+  if (g_dump.active) [[unlikely]]
+    NativeDumpBeforeLocked();
   bool drawn;
   if (NativeRepeatLocked(device_state, call, constants, drawn))
     ++g_native_draws.repeated;
