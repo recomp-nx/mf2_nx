@@ -28,7 +28,7 @@ Additional improvements:
 - Removed "Downloadable content" from main menu
 
 ## Known bugs
-- Frame delta seems to go slightly below 1/30 when moving which results in not having smooth animations while streaming world assets
+- Frame delta seems to go slightly below 1/30 at 30 FPS lock when moving which results in not having smooth animations while streaming world assets
 
 ## Performance
 
