@@ -4390,19 +4390,19 @@ Converter::handleInstruction(const struct tgsi_full_instruction *insn)
 void
 Converter::handleUserClipPlanes()
 {
-   Value *res[8];
+   // mf2_nx (2026-12-27): one plane, in every distance (deko3d has all of them on), from a buffer of the shader's own
+   // (ucpCBSlot) instead of the driver's.
+   Value *res = NULL;
    int n, i, c;
 
    for (c = 0; c < 4; ++c) {
-      for (i = 0; i < info->io.genUserClip; ++i) {
-         Symbol *sym = mkSymbol(FILE_MEMORY_CONST, info->io.auxCBSlot,
-                                TYPE_F32, info->io.ucpBase + i * 16 + c * 4);
-         Value *ucp = mkLoadv(TYPE_F32, sym, NULL);
-         if (c == 0)
-            res[i] = mkOp2v(OP_MUL, TYPE_F32, getScratch(), clipVtx[c], ucp);
-         else
-            mkOp3(OP_MAD, TYPE_F32, res[i], clipVtx[c], ucp, res[i]);
-      }
+      Symbol *sym = mkSymbol(FILE_MEMORY_CONST, info->io.ucpCBSlot,
+                             TYPE_F32, info->io.ucpBase + c * 4);
+      Value *ucp = mkLoadv(TYPE_F32, sym, NULL);
+      if (c == 0)
+         res = mkOp2v(OP_MUL, TYPE_F32, getScratch(), clipVtx[c], ucp);
+      else
+         mkOp3(OP_MAD, TYPE_F32, res, clipVtx[c], ucp, res);
    }
 
    const int first = info->numOutputs - (info->io.genUserClip + 3) / 4;
@@ -4412,7 +4412,7 @@ Converter::handleUserClipPlanes()
       c = i % 4;
       Symbol *sym =
          mkSymbol(FILE_SHADER_OUTPUT, 0, TYPE_F32, info->out[n].slot[c] * 4);
-      mkStore(OP_EXPORT, TYPE_F32, sym, NULL, res[i]);
+      mkStore(OP_EXPORT, TYPE_F32, sym, NULL, res);
    }
 }
 

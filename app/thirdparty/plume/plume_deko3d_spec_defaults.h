@@ -23,7 +23,9 @@ namespace plume {
 
 // mf2_nx (2026-12-27): constant 915, in no shader's text: a vertex shader's form for a draw with a user clip plane (Direct3D's plane 0, in clip
 // space, in the shared constants' vector 85). Only this form has the line, so that every other shader's text (its key) is as it was.
+// A fast pass from the shader's front end has it from uam's codegen instead (late_spec.h), the same four distances.
 constexpr uint32_t kDeko3DClipPlaneId = 915;
+constexpr uint32_t kDeko3DClipPlaneBinding = 2, kDeko3DClipPlaneVector = 85;  // g_UboShared.v[85]
 inline void Deko3DAddClipPlane(std::string &glsl) {
     const size_t end = glsl.rfind('}');  // main's
     if (end != std::string::npos)

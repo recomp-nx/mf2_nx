@@ -50,9 +50,10 @@ void setThreadMF2Flags(unsigned flags);
 // TGSI and what the codegen needs, as bytes to keep); a variant is then compiled from those bytes with the buffer's
 // vec4 slot k, component c read as values[k * 4 + c] and the branches that decides cut (compileSpecialized): the
 // codegen alone, about a quarter of a compile from GLSL. earlyZ: the early fragment tests; gprCap: 32 (constant 910)
-// or 0.
+// or 0. mf2_nx (2026-12-27): clipBinding >= 0 (a vertex shader): every gl_ClipDistance is the position's dot product with
+// the vec4 at byte clipOffset of uniform buffer clipBinding, added by the codegen (the front end's bytes have none).
 bool frontEnd(Stage stage, const char* glsl, std::vector<uint8_t>& out, std::string& log);
 Result compileSpecialized(Stage stage, const uint8_t* frontEnd, size_t size, unsigned buffer, const uint32_t* values,
-                          unsigned count, bool earlyZ, int gprCap);
+                          unsigned count, bool earlyZ, int gprCap, int clipBinding = -1, unsigned clipOffset = 0);
 
 }  // namespace uam

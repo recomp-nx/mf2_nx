@@ -2553,7 +2553,7 @@ namespace plume {
             // mf2 (2026-10-24): a shader made from its metadata: its variant from the shader's front end (the late
             // path, keyed by the text's key) before its text is read; the text only when that cannot give it.
             bool lateTried = false;
-            if (!have && !haveSource && !shader->plainUam && !values.empty() && !clipPlane && g_lateCompile) {
+            if (!have && !haveSource && !shader->plainUam && !values.empty() && g_lateCompile) {
                 lateTried = true;
                 std::string log;
                 bool needsSource = false;
@@ -2575,7 +2575,7 @@ namespace plume {
                 if (!makeSource()) {
                     return nullptr;  // no text to compile: looked up again next time
                 }
-                else if (!compile(shader->stage, &source, dksh, log, &fast, lateTried || clipPlane ? 0 : shader->textKey, &values,
+                else if (!compile(shader->stage, &source, dksh, log, &fast, lateTried ? 0 : shader->textKey, &values,
                                   shader->plainUam)) {
                     g_deko3dStats.shaderCompileFailures++;
                     static std::atomic<uint32_t> logged{0};

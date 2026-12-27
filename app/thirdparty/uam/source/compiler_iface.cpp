@@ -983,7 +983,7 @@ bool DekoCompiler::LoadFrontEndUnguarded(const uint8_t* data, size_t size, unsig
 }
 
 std::unique_ptr<DekoCompiler> DekoCompiler::CompileBestSpecialized(pipeline_stage stage, const uint8_t* fe, size_t size,
-	unsigned buffer, const uint32_t* values, unsigned count, bool earlyZ, int gprCap, int optLevel)
+	unsigned buffer, const uint32_t* values, unsigned count, bool earlyZ, int gprCap, int clipBinding, unsigned clipOffset, int optLevel)
 {
 	struct Cap {
 		explicit Cap(int cap) { nv50_ir_set_mf2_gpr_cap(cap); }
@@ -991,6 +991,12 @@ std::unique_ptr<DekoCompiler> DekoCompiler::CompileBestSpecialized(pipeline_stag
 	} cap(gprCap);
 	std::unique_ptr<DekoCompiler> best(new DekoCompiler(stage, optLevel));
 	DekoCompiler* b = best.get();
+	if (clipBinding >= 0) // mf2_nx (2026-12-27): a user clip plane made by the codegen (Converter::handleUserClipPlanes)
+	{
+		b->m_info.io.genUserClip = 4;
+		b->m_info.io.ucpCBSlot   = uint8_t(clipBinding + 1);
+		b->m_info.io.ucpBase     = uint16_t(clipOffset);
+	}
 	if (!Guarded([&] { return b->LoadFrontEndUnguarded(fe, size, buffer, values, count, earlyZ) && b->GenerateUnguarded(); }))
 		return nullptr;
 	const unsigned flags = nv50_ir_get_mf2_flags();
