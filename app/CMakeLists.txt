@@ -434,7 +434,7 @@ endif()
 rexglue_switch_add_nro(mf2
     NAME "MF2 NX"
     AUTHOR "recomp-nx"
-    VERSION "0.2.0"
+    VERSION "0.3.0"
     ${MF2_ICON_ARG}
     ${MF2_ROMFS_ARG})
 
