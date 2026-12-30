@@ -28,8 +28,7 @@ Additional improvements:
 - Removed "Downloadable content" from main menu
 
 ## Known bugs
-- Frame delta seems to go slightly below 1/30 at 30 FPS lock when moving which results in not having smooth animations while streaming world assets
-- In Chapter 5, when Joe beats and then shoots the guy on the stair -> when you kill the guy before Joe, game crashes https://github.com/recomp-nx/mf2_nx/issues/4#issuecomment-8131662490
+- In Chapter 5, when Joe beats and then shoots the guy on the stair -> when you kill the guy before Joe, game crashes https://github.com/recomp-nx/mf2_nx/issues/4#issuecomment-8131662490 (not reproduced)
 
 ## Performance
 
