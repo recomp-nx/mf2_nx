@@ -126,6 +126,10 @@ uint32_t SwapInterval(bool vsync) {
   return vsync ? 1u : 0u;
 }
 
+uint32_t RefreshesAFrame() {
+  return Setting() != 0 ? SwapInterval(true) : 2u;
+}
+
 namespace {
 std::atomic<uint64_t> g_last_vblank_us{0}, g_late_deadline_us{0};
 std::atomic<bool> g_late_start{false};

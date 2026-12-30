@@ -64,6 +64,7 @@ struct DrawCall {
   const struct CapturedDeclaration *declaration_capture = nullptr;
   uint64_t native_base = 0;  // the same without its textures
   uint64_t native_name = 0;  // mf2_nx (2026-12-26, native_state.inl): the engine's name of the draw's state; 0 none
+  bool native_phase = false;  // mf2_nx (2026-12-30): the name was made in the output phase (NativeOutputPhase)
   const DrawMesh *mesh = nullptr;
   bool native_tried = false;  // NativeDrawLocked did not take it
 };
@@ -99,6 +100,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call,
 // mf2_nx (2026-12-26, mf2_native_state, native_state.inl): the draw from its state object. False: there is none it can be made
 // from, nothing was recorded (DrawStateLocked draws it and makes one).
 bool NativeStateOn();
+// mf2_nx (2026-12-30): the output phase: with dynamic resolution or a 1080p output the interface is drawn at the output's size, into other images of the
+// same surfaces.
+bool NativeOutputPhase();
 bool NativeDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants &constants);
 // The same for a draw whose state is the native draw's right before it (no declaration capture needed).
 bool NativeRepeatDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants &constants);

@@ -1053,6 +1053,13 @@ uint64_t g_device_draws[2] = {};
 static void InputDraw(d3d::Device *device, u32 device_va, DrawCall &call, const NativeInput &in) {
   if (!call.native_name && in.name)
     in.name(call.primitive, call.native_name, call.native_base);
+  // mf2_nx (2026-12-30): in the output phase the same surfaces are other images: names of their own.
+  call.native_phase = NativeOutputPhase();
+  if (call.native_phase) {
+    constexpr uint64_t kPhase = 0x9E3779B97F4A7C15ull;
+    call.native_name = call.native_name ? call.native_name ^ kPhase : 0;
+    call.native_base = call.native_base ? call.native_base ^ kPhase : 0;
+  }
   if (g_delta.device != device) {  // the frame's first
     g_delta.device = device;
     g_chain_id = (uint64_t(1) << 63) | ++g_chain_count;

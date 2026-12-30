@@ -508,6 +508,11 @@ namespace plume {
         // mf2 (2026-10-19, render-thread proposal 13): per-draw counters of this list, added to the totals at end()
         // (no atomic read-modify-write per draw: the A57 has no LSE).
         uint64_t statDraws = 0, statWindowDraws = 0;
+        // mf2_nx (2026-12-30): the pipeline of the last draw while its uniform buffers and textures are still bound; whether the next draw has all of them
+        // (Deko3DDrawMesh); and the buffer at slot 0.
+        const Deko3DGraphicsPipeline *drawnPipeline = nullptr;
+        bool nextRepeats = false;
+        DkBufExtents meshStream = {0, 0};
         void emitBarrier(DkBarrier mode, uint32_t invalidate);
         void flushBarriers() {
             if (pendingBarrier)
@@ -806,6 +811,15 @@ namespace plume {
     // buffer at 'address'; and the CPU's copy of the shared constants bound textures are read from (bindTextures), for
     // a shared uniform buffer the renderer pushes (nullptr: read where the bound buffer's memory is, as before).
     bool Deko3DBindUniform(RenderCommandList *commandList, uint32_t slot, uint64_t address, uint32_t size);
+    // mf2_nx (2026-12-30): a mesh of one stream and its indexed draw. repeats: the pipeline, the uniform buffers and the texture words are those of the
+    // draw recorded last (nothing was recorded in between but constants): not looked at again.
+    struct Deko3DMesh {
+        RenderVertexBufferView stream;  // slot 0
+        RenderIndexBufferView indices;
+        uint32_t indexCount = 0, instanceCount = 0;
+        bool repeats = false;
+    };
+    void Deko3DDrawMesh(RenderCommandList *commandList, const Deko3DMesh &mesh);
     bool Deko3DPushUniform(RenderCommandList *commandList, uint64_t address, uint32_t uboSize, uint32_t offset,
                            const void *data, uint32_t size);
     bool Deko3DSetSharedWords(RenderCommandList *commandList, const void *cpu, uint32_t size);

@@ -29,7 +29,7 @@ struct NativeTargets {
   uint64_t surface_epoch = 0, framebuffer_epoch = 0, version = 0;
   u32 tiles = 0, predication = 0;
   float drs = 0.0f, factor = 0.0f, step = 0.0f;
-  bool ok = false;
+  bool ok = false, phase = false;  // phase: of the output phase (NativeOutputPhase)
 };
 std::vector<std::unique_ptr<NativeTargets>> g_native_targets;  // a few (each pass's)
 
@@ -407,15 +407,29 @@ inline void NativeTextureUse(const BindEffects &fx) {
 }
 
 // By what the surfaces are (as the states' names, and as GetHostSurfaceLocked's key): where they are changes with every pass.
+// mf2_nx (2026-12-30): a target the whole way would promote to the output's size at this draw (DrawStateLocked: once; from then on it is the output's).
+inline bool NativePromotes(const Targets &t) {
+  if (!OutputPromotionOn())
+    return false;
+  const auto would = [](const HostSurface *s) {
+    return s && !((s->info_word >> 16) & 3) && ScenesVariant(s) && SceneSized(d3d::SurfaceWidth(s->size_word), d3d::SurfaceHeight(s->size_word));
+  };
+  bool any = would(t.depth);
+  for (u32 i = 0; i < t.color_count; ++i)
+    any |= would(t.colors[i]);
+  return any;
+}
 NativeTargets *NativeTargetsFor(const GuestDevice &device) {
+  const bool phase = NativeOutputPhase();  // (the same surfaces are other images in it)
   u32 desc[d3d::kMaxRenderTargets + 1][4];
   for (u32 i = 0; i <= d3d::kMaxRenderTargets; ++i)
     SurfaceDescWords(TargetVa(device, i), desc[i]);
   for (const auto &s : g_native_targets)
-    if (std::memcmp(s->desc, desc, sizeof(desc)) == 0)
+    if (s->phase == phase && std::memcmp(s->desc, desc, sizeof(desc)) == 0)
       return s.get();
   g_native_targets.push_back(std::make_unique<NativeTargets>());
   std::memcpy(g_native_targets.back()->desc, desc, sizeof(desc));
+  g_native_targets.back()->phase = phase;
   return g_native_targets.back().get();
 }
 bool NativeTargetsHold(const NativeTargets &s) {
@@ -474,10 +488,7 @@ u32 g_constant_range_count = 0;
 void PushRange(plume::RenderCommandList *cmd, const u8 *constants, ConstantUpload &last, u32 first, u32 count, uint64_t ubo) {
   alignas(16) u32 lanes[256 * 4];
   const u8 *guest = constants + first * 16;
-  std::memcpy(last.bytes + first * 16, guest, count * 16);
-  std::memcpy(lanes, guest, count * 16);
-  for (u32 k = 0; k < count * 4; ++k)
-    lanes[k] = std::byteswap(lanes[k]);
+  KeepAndSwap(last.bytes + first * 16, reinterpret_cast<u8 *>(lanes), guest, count * 16);
   for (u32 r = first; r < first + count;) {
     const u32 word = r / 32, bit = r % 32, n = std::min(32 - bit, first + count - r);
     const u32 mask = (n == 32 ? ~0u : ((1u << n) - 1u)) << bit;
@@ -667,6 +678,12 @@ void NativeCheckDraw(const NativeState &o, const GuestDevice &device, const u8 *
 void NativeCheckShared(const NativeState &o) {
   static uint64_t draws = 0, wrong = 0;
   const auto *now = reinterpret_cast<const u8 *>(&o.sc), *held = reinterpret_cast<const u8 *>(&g_bound.pushed_shared);
+  SharedConstants without_plane;
+  if (o.key.reserved & kClipDraw) {  // the clip plane is each draw's own, pushed after this (PushClipPlane)
+    std::memcpy(static_cast<void *>(&without_plane), held, sizeof(without_plane));
+    std::memcpy(static_cast<void *>(&without_plane.motion), &o.sc.motion, 16);
+    held = reinterpret_cast<const u8 *>(&without_plane);
+  }
   for (u32 line = 0; line * 64 < sizeof(o.sc); ++line)
     if (!((NativeUnreadLines(o) >> line) & 1) && std::memcmp(now + line * 64, held + line * 64, std::min<size_t>(64, sizeof(o.sc) - line * 64)) != 0)
       if (wrong++ < 24)
@@ -804,11 +821,9 @@ void NativeDumpDrawLocked(const NativeState &o, const GuestDevice &device, const
 
 // The mesh and the draw call, all else bound.
 bool NativeMesh(NativeState &o, const GuestDevice &device, const DrawCall &call, const Geometry &geometry,
-                plume::RenderCommandList *cmd, const PreparedMesh *mesh) {
+                plume::RenderCommandList *cmd, const PreparedMesh *mesh, bool repeats = false) {
   if (mesh) {
-    g_bound_streams_hash = 1469598103934665603ull;
-    BindHashed(cmd, plume::RenderVertexBufferView(mesh->stream->copy.Ref(), mesh->stream->bytes),
-               plume::RenderInputSlot(0, mesh->host_stride, plume::RenderInputSlotClassification::PER_VERTEX_DATA));
+    // (its stream, its indices and the draw in one call: below)
     SetVertexBuffer(cmd, plume::RenderVertexBufferView(g_bound.zero_stream.ref, kZeroStreamSize), plume::RenderInputSlot(kZeroStreamSlot, 0));
   } else {
     GpuStreams gpu_streams;  // none: no export is pending
@@ -826,7 +841,11 @@ bool NativeMesh(NativeState &o, const GuestDevice &device, const DrawCall &call,
     o.targets.depth->stencil_used = true;
   Video::NoteDrawLocked();
   const mf2::draw_cost::Span cost_call(mf2::draw_cost::kCall);
-  if (geometry.indexed) {
+  if (mesh && geometry.indexed) {
+    plume::Deko3DDrawMesh(cmd, {plume::RenderVertexBufferView(mesh->stream->copy.Ref(), mesh->stream->bytes), geometry.index_view, geometry.index_count,
+                                geometry.instance_count, repeats});
+    g_bound.streams[0].set = g_bound.index_set = false;  // (what it compares with is the list's own)
+  } else if (geometry.indexed) {
     SetIndexBuffer(cmd, geometry.index_view);
     cmd->drawIndexedInstanced(geometry.index_count, geometry.instance_count, 0, 0, 0);
   } else {
@@ -877,7 +896,7 @@ bool NativeRepeatLocked(const u8 *device_state, const DrawCall &call, const Repl
     mf2::renut_gpu::CountDrawKind(o.kind[0], o.kind[1], o.kind[2], o.kind[3]);
   if (g_dump.active) [[unlikely]]
     NativeDumpDrawLocked(o, device, call);
-  if (!NativeMesh(o, device, call, geometry, cmd, mesh))
+  if (!NativeMesh(o, device, call, geometry, cmd, mesh, mesh && geometry.indexed))
     return true;
   drawn = true;
   l.serial = serial;
@@ -1126,11 +1145,11 @@ int NativeStateDrawLocked(const u8 *device_state, const DrawCall &call, const Re
                        g_bound.generation == g_native_last.generation && g_native_last.frame == frame && !(g_native_off & 2);
   g_native_draws.follows += follows;
   if (!follows) {
-  if (!MeshPlainModesLocked() || g_dump.probe_target || g_dump.depth_target || g_dump.colour_target || NativeDumpReadsLocked() ||
+  if (!MeshPlainModesLocked(true) || g_dump.probe_target || g_dump.depth_target || g_dump.colour_target || NativeDumpReadsLocked() ||
       !g_depth_watch.empty() || !g_early_fsr.resolves.empty() || !mf2::renut_gpu::PushPointOnly() || gpu_profile::Timed())
     return -4;
-  if (g_mf2_final_pass_frame == frame || (OutputPromotionOn() && g_output_copied_frame == frame))
-    return -5;
+  if (g_mf2_final_pass_frame == frame && !g_output_phase && Mf2HudOverDrs(true))
+    return -5;  // (the HUD's first draw begins the output phase)
   if (AnyPendingExports() || SurfaceCarriesPendingLocked() || g_colour_take_pending_count || PendingMipsLocked())
     return -6;
   }
@@ -1173,10 +1192,13 @@ int NativeStateDrawLocked(const u8 *device_state, const DrawCall &call, const Re
     ++g_native_draws.fresh_targets;
   }
   const Targets &targets = o.targets;
-  if (targets.depth && targets.depth->handed)
+  if (NativeOutputPhase() && NativePromotes(targets))
+    return -5;
+  // (one that writes neither depth nor stencil leaves the hand-over as it is: BindTargets, DepthHandOverBeforeBindLocked)
+  if (targets.depth && targets.depth->handed && !o.depth_readonly && !(DepthHandOverKeepOn() && !o.depth_counts))
     return -11;
   for (u32 i = 0; i < targets.color_count; ++i)
-    if (targets.colors[i]->handed)
+    if (targets.colors[i]->handed && ((o.key.color_mask >> (4 * i)) & 0xFu))  // (one it does not write stays: ColourHandOverDrawStartLocked)
       return -11;
   const auto exporting = [](const ShaderRecord *r) {
     u32 any = 0;
