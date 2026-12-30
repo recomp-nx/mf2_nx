@@ -28,7 +28,7 @@ Additional improvements:
 - Removed "Downloadable content" from main menu
 
 ## Known bugs
-- In Chapter 5, when Joe beats and then shoots the guy on the stair -> when you kill the guy before Joe, game crashes https://github.com/recomp-nx/mf2_nx/issues/4#issuecomment-8131662490 (not reproduced)
+- In Chapter 5, when Joe beats and then shoots the guy on the stair -> when you kill the guy before Joe, game crashes https://github.com/recomp-nx/mf2_nx/issues/4#issuecomment-8131662490 (tried personally, crash didn't happen)
 
 ## Performance
 
