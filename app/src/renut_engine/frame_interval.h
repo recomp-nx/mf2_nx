@@ -21,6 +21,9 @@ uint32_t GameVblanks();
 // The swapchain's interval (refreshes an image is shown for; 0 = no wait), given renut_vsync.
 uint32_t SwapInterval(bool vsync);
 
+// mf2_nx (2026-12-29): the refreshes a frame lasts, whoever holds the rate: the interval set, a movie's, or with none set the game's own lock (2).
+uint32_t RefreshesAFrame();
+
 // A prerendered movie (.wmp) is open (the SDK counts its file objects).
 bool MoviePlaying();
 

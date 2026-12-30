@@ -84,6 +84,9 @@ std::atomic<uint64_t> g_mf2_draws{0}, g_mf2_draws_dropped{0};
 #include "renut_engine/gpu/render/early_upscale.h"  // mf2 (2026-11-10)
 #include "renut_engine/frame_interval.h"  // mf2 (2026-11-08): MoviePlaying
 #include <rex/cvar.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <rex/once.h>  // mf2_nx (2026-12-20): the settings read once without a guard
 
 // mf2 (2026-10-17, a diagnostic for the deko3d renderer's missing river water): draws that read memexport results
@@ -474,11 +477,6 @@ REXCVAR_DEFINE_BOOL(mf2_diag_chain_classes, false, "Game/Enhancements",
                     "(the chain hint's chunks, the device's geometry and target words, the call); the sets counted, "
                     "the commonest logged as a [chain classes] line every 524,288 draws")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(mf2_renut_inline_line_compare, false, "Game/Enhancements",
-                    "OFF by default since package 36r: the console's 36q profile had PushSharedConstants 2.7 -> 4.9 % of "
-                    "the render thread (memcmp stops at the first differing word; the whole-line compare does not). Renut's renderer on deko3d: the pushed shared constants' 64-byte lines are compared with what the "
-                    "GPU holds by inline loads instead of a memcmp call per line (21 a draw). Off: memcmp")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(mf2_renut_stream_mask, true, "Game/Enhancements",
                     "Renut's renderer: a draw's vertex streams are walked by the layout's mask of used streams instead "
                     "of a check of all 16")
@@ -510,7 +508,6 @@ REXCVAR_DEFINE_BOOL(mf2_renut_lean_diagnostics, true, "Game/Enhancements",
                     "draw and stream dumps' checks are made once instead of a call per draw")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DECLARE(bool, mf2_renut_neon_compare);  // mf2 (2026-10-20, from sa2-nx): backend/queued.cpp
 
 namespace plume {
 void deko3dLog(const char *fmt, ...);  // mf2 (2026-10-27): plume_deko3d.cpp (deko3d.log)
@@ -3080,6 +3077,31 @@ constexpr std::array<u32, 256> kGroupByteRegisters = [] {
   return t;
 }();
 
+// mf2_nx (2026-12-30): `bytes` (a multiple of 16) of guest constants kept as they are and byte-swapped into `lanes`, read once.
+inline void KeepAndSwap(u8 *kept, u8 *lanes, const u8 *guest, u32 bytes) {
+#if defined(__aarch64__)
+  u32 at = 0;
+  for (; at + 64 <= bytes; at += 64) {
+    const uint8x16x4_t q = vld1q_u8_x4(guest + at);
+    vst1q_u8_x4(kept + at, q);
+    vst1q_u8_x4(lanes + at, uint8x16x4_t{{vrev32q_u8(q.val[0]), vrev32q_u8(q.val[1]), vrev32q_u8(q.val[2]), vrev32q_u8(q.val[3])}});
+  }
+  for (; at < bytes; at += 16) {
+    const uint8x16_t q = vld1q_u8(guest + at);
+    vst1q_u8(kept + at, q);
+    vst1q_u8(lanes + at, vrev32q_u8(q));
+  }
+#else
+  std::memcpy(kept, guest, bytes);
+  for (u32 at = 0; at < bytes; at += 4) {
+    u32 word;
+    std::memcpy(&word, guest + at, 4);
+    word = std::byteswap(word);
+    std::memcpy(lanes + at, &word, 4);
+  }
+#endif
+}
+
 // One stage's float constants (see above); 'ubo' its buffer's address.
 void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &constants, const u32 used[8],
                         ConstantUpload &last, const ShaderCacheEntry *entry, uint64_t ubo) {
@@ -3137,8 +3159,9 @@ void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &con
     for (u32 k = 0; k < count; ++k) {
       const u32 group = first + k;
       const u8 *guest = constants.Register(group * 4);
-      std::memcpy(last.bytes + group * kConstantGroupBytes, guest, kConstantGroupBytes);
-      std::memcpy(lanes + k * (kConstantGroupBytes / 4), guest, kConstantGroupBytes);
+      // mf2_nx (2026-12-30): read once, kept and swapped in one pass (two copies and a pass over them before).
+      KeepAndSwap(last.bytes + group * kConstantGroupBytes, reinterpret_cast<u8 *>(lanes + k * (kConstantGroupBytes / 4)), guest,
+                  kConstantGroupBytes);
       last.valid[group / 8] |= 0xFu << (group % 8 * 4);
       const u32 lits = (last.literal_regs[group / 8] >> (group % 8 * 4)) & 0xFu;
       if (lits) {
@@ -3147,8 +3170,6 @@ void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &con
       }
       remaining &= ~(uint64_t(1) << (63 - group));
     }
-    for (u32 k = 0; k < count * (kConstantGroupBytes / 4); ++k)
-      lanes[k] = std::byteswap(lanes[k]);
     plume::Deko3DPushUniform(cmd, ubo, kFloatConstantsUboBytes, first * kConstantGroupBytes, lanes,
                              count * kConstantGroupBytes);
     pushed_bytes += count * kConstantGroupBytes;
@@ -3228,17 +3249,11 @@ inline bool FloatsHeld(const ConstantUpload &last, const u32 *used, const Shader
 }
 
 // SharedConstants: the lines that differ from what the buffer holds.
-// mf2 (2026-10-20, from sa2-nx, mf2_renut_inline_line_compare): whether a line of the shared constants differs from the held
-// one: a whole 64-byte line as fixed-size loads the compiler keeps inline (a memcmp call per line before: 21 calls a
-// draw, the render thread's memcmp of the first console profile); the 16-byte tail by memcmp.
+// Whether a line of the shared constants differs from the held one: a whole 64-byte line in place (a memcmp call per line before), the tail by memcmp.
 inline bool SharedLineDiffers(const u8 *a, const u8 *b, u32 n) {
-  static std::atomic<int8_t> inline_on_once_{-1};  // mf2_nx (2026-12-20): rex/once.h, no guard
-  const bool inline_on = rex::OnceFlag(inline_on_once_, [&] { return bool(REXCVAR_GET(mf2_renut_inline_line_compare)); });
-  static std::atomic<int8_t> neon_once_{-1};  // mf2_nx (2026-12-20): rex/once.h, no guard
-  const bool neon = rex::OnceFlag(neon_once_, [&] { return bool(REXCVAR_GET(mf2_renut_neon_compare)); });  // mf2 (2026-10-20, from sa2-nx): sa2_line_compare.h
-  if (n != 64 || !inline_on)
-    return std::memcmp(a, b, n) != 0;
-  return mf2::renut_gpu::Line64Differs(a, b, neon);
+  if (n == 64)
+    return mf2::renut_gpu::Line64Differs(a, b, true);
+  return std::memcmp(a, b, n) != 0;
 }
 
 // mf2 (2026-10-20, from sa2-nx, mf2_renut_chain_reuse): the pushes counted; 'equal_lines' (bit i = 64-byte line i) are lines the
@@ -3291,10 +3306,7 @@ void PushSharedConstants(plume::RenderCommandList *cmd, const SharedConstants &s
 // with that word alone is compared and pushed: what PushSharedConstants does for a copy of the draw before's shared
 // constants with the word set and every other line marked equal (the held copy is that draw's).
 void PushSharedFirstVertex(plume::RenderCommandList *cmd, u32 first_vertex) {
-  constexpr u32 kLine = 64;
   constexpr u32 kSize = u32(sizeof(SharedConstants));
-  constexpr u32 kAt =
-      u32((offsetof(SharedConstants, tessellation) + 3 * sizeof(SharedConstants::tessellation[0])) / kLine) * kLine;
   ++g_shared_pushes;
   SharedConstants &held = g_bound.pushed_shared;
   auto word = held.tessellation[3];
@@ -3302,10 +3314,12 @@ void PushSharedFirstVertex(plume::RenderCommandList *cmd, u32 first_vertex) {
   uint64_t pushed_bytes = 0;
   if (std::memcmp(&word, &held.tessellation[3], sizeof(word)) != 0) {
     held.tessellation[3] = word;
-    const u32 n = std::min(kLine, kSize - kAt);
-    plume::Deko3DPushUniform(cmd, g_pushed_buffers.address + kPushedSharedOffset, kSize, kAt,
-                             reinterpret_cast<const u8 *>(&held) + kAt, n);
-    pushed_bytes = n;
+    // mf2_nx (2026-12-30): the one word (its whole line of 64 bytes before).
+    static_assert(sizeof(word) % 4 == 0);
+    plume::Deko3DPushUniform(cmd, g_pushed_buffers.address + kPushedSharedOffset, kSize,
+                             u32(reinterpret_cast<const u8 *>(&held.tessellation[3]) - reinterpret_cast<const u8 *>(&held)),
+                             &held.tessellation[3], u32(sizeof(word)));
+    pushed_bytes = sizeof(word);
   }
   mf2::renut_gpu::CountPushedConstants(pushed_bytes, 1);
 }
@@ -5334,6 +5348,8 @@ bool AnyPendingExports();
 // frame's).
 void WaitForExportsLocked(u32 slots);
 }  // namespace (SettleExportsForFence is called from backend/render_thread.cpp)
+extern bool g_output_phase;  // graphics_options.cpp
+bool NativeOutputPhase() { return g_output_phase || g_output_copied_frame == TextureFrameLocked(); }  // (draw.h)
 void SettleExportsForFence() {
   static std::atomic<int8_t> on_once_{-1};  // mf2_nx (2026-12-20): rex/once.h, no guard
   const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(mf2_fence_waits_exports)); });
@@ -7637,7 +7653,6 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
 
 // mf2 (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): mf2_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
-extern bool g_output_phase;  // graphics_options.cpp
 // mf2_nx (2026-12-24): whether the repeated draw (mf2_repeat_draw_fast) leaves its work to the whole way for the
 // promotions (the mesh repeat: MeshPlainModesLocked): as before 12-24 for the scene's draws (another scene than 1280x720 has none there but the early path's),
 // and in the output phase.
@@ -10001,7 +10016,7 @@ void MeshRepeatAdvance(uint64_t seq, uint64_t serial) {
 
 // The modes a mesh repeat is not made in (a GPU profile's timed frame, a frame dump, the flat probe, the watch,
 // motion vectors, promotion, fur shells), looked at once a texture frame: they change between frames.
-bool MeshPlainModesLocked() {
+bool MeshPlainModesLocked(bool in_output = false) {  // in_output: in the output phase too (native_state.inl: its own -5)
   static uint64_t frame = ~uint64_t(0);
   static bool plain = false;
   const uint64_t now = TextureFrameLocked();
@@ -10015,7 +10030,7 @@ bool MeshPlainModesLocked() {
             !EarlyPathOn() && mf2::renut_gpu::FurShellEvery() <= 1 &&
             mf2::renut_gpu::PortraitFurShellEvery() <= 1;
   }
-  return plain && !g_output_phase;  // mf2_nx (2026-12-24): it begins within the frame
+  return plain && (in_output || !g_output_phase);  // mf2_nx (2026-12-24): it begins within the frame
 }
 
 // The pixel shaders DrawStateLocked treats on their own (the copies, restores and final passes): never followed.
@@ -12226,10 +12241,22 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       need(!handed && !targets.stand_in && g_colour_take_pending_count == 0, 12);
       need(geometry.instance_count == 1 && !geometry.per_instance, 13);
       if (NativeStateOn() || NativeStateVerifyOn()) {  // mf2_nx (2026-12-26, native_state.inl)
-        const bool final_pass = Mf2FinalPass(vs, ps_found) || g_mf2_final_pass_frame == TextureFrameLocked();
+        // mf2_nx (2026-12-30): in the output phase too, but for the draw that begins it (its name was made before), one that promotes a target, the
+        // final pass and the picture's copy. A handed target does not matter to a draw that does not write it.
+        const bool final_pass = Mf2FinalPass(vs, ps_found) || PictureCopy(device, ps) || call.native_phase != NativeOutputPhase() ||
+                                (NativeOutputPhase() && NativePromotes(targets));
+        bool handed_colour = false;
+        for (u32 i = 0; i < targets.color_count; ++i)
+          handed_colour |= !targets.colors[i] || (targets.colors[i]->handed && ((key.color_mask >> (4 * i)) & 0xFu));
+        const bool writes_no_depth = !((key.depth_control & 2) && (key.depth_control & 4)) &&
+                                     !((key.depth_control & 1) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0);  // (as g_depth_bind_writes)
+        const bool handed_fits = !(targets.depth && targets.depth->handed && !g_draw_depth_readonly && !(DepthHandOverKeepOn() && writes_no_depth)) &&
+                                 !handed_colour && !targets.stand_in && g_colour_take_pending_count == 0;
+        const u32 native_why = (why & ~(1u << 4 | (handed_fits ? 1u << 12 : 0u))) |
+                               (MeshPlainModesLocked(true) && !draw_log && g_depth_watch.empty() ? 0u : 1u << 4);
         if (mf2::draw_cost::g_on && call.native_name && mf2::draw_cost::g_reason == 2) [[unlikely]]
-          mf2::draw_cost::First(why | u32(final_pass) << 16, vs->hash, ps_found ? ps_found->hash : 0);
-        if (NativeStateVerifyOn() || (call.native_name && why == 0 && !final_pass)) {
+          mf2::draw_cost::First(native_why | u32(final_pass) << 16, vs->hash, ps_found ? ps_found->hash : 0);
+        if (NativeStateVerifyOn() || (call.native_name && native_why == 0 && !final_pass)) {
           static NativeState now;
           now = NativeState{};
           now.vs = vs, now.ps = ps, now.ps_found = ps_found, now.declaration = declaration;
@@ -12257,7 +12284,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
           now.biased = (key.mode_control & 8u) != 0;
           now.bias[0] = device.BiasOffset() * 16777216.0f;
           now.bias[1] = device.BiasScale() * (1.0f / 16.0f);
-          NativeStateNote(call.native_name, call.native_base, why == 0 && !final_pass, device, now);
+          NativeStateNote(call.native_name, call.native_base, native_why == 0 && !final_pass, device, now);
         }
       }
       if (why) {

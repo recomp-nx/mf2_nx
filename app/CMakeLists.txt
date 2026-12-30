@@ -196,6 +196,7 @@ set(MF2_SOURCES
     src/cpu/mf2_main_menu.cpp  # mf2_nx (2026-12-14): mf2_main_menu_no_dlc (no DOWNLOADABLE CONTENT in the main menu)
     src/cpu/mf2_loading_screen.cpp  # mf2_nx (2026-12-16): mf2_loading_no_esrb (the first loading picture without the rating)
     src/cpu/mf2_subtitles.cpp  # mf2_nx (2026-12-16): mf2_subtitle_scale (the subtitles' text height)
+    src/cpu/mf2_frame_step.cpp  # mf2_nx (2026-12-29): a locked frame's step of time never shorter than it is shown
     src/cpu/mf2_movie_wait.cpp  # mf2_nx (2026-12-16): mf2_movie_frame_sleep (a movie's frame wait sleeps)
     src/cpu/mf2_present_hold.cpp  # mf2_nx (2026-12-17): mf2_present_no_vblank_hold (the game's present thread without its vblank hold)
     src/cpu/mf2_dialog_text.cpp  # mf2_nx (2026-12-17): mf2_dialog_message_larger (the simple dialogs' message at 0.04, in code)
@@ -433,7 +434,7 @@ endif()
 rexglue_switch_add_nro(mf2
     NAME "MF2 NX"
     AUTHOR "recomp-nx"
-    VERSION "0.2.0"
+    VERSION "0.3.0"
     ${MF2_ICON_ARG}
     ${MF2_ROMFS_ARG})
 

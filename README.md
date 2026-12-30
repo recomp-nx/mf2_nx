@@ -28,8 +28,7 @@ Additional improvements:
 - Removed "Downloadable content" from main menu
 
 ## Known bugs
-- Frame delta seems to go slightly below 1/30 at 30 FPS lock when moving which results in not having smooth animations while streaming world assets
-- In Chapter 5, when Joe beats and then shoots the guy on the stair -> when you kill the guy before Joe, game crashes https://github.com/recomp-nx/mf2_nx/issues/4#issuecomment-8131662490
+- In Chapter 5, when Joe beats and then shoots the guy on the stair -> when you kill the guy before Joe, game crashes https://github.com/recomp-nx/mf2_nx/issues/4#issuecomment-8131662490 (tried personally, crash didn't happen)
 
 ## Performance
 
@@ -97,6 +96,7 @@ Not obligatory. Copy the extracted folder of each DLC into `/switch/mf2_nx/dlcs`
 | Renegade Pack | `61408E568A04473F48D18E5041340EF216E1ACDA54` |
 | Vegas Pack | `2FB11BBF146E8654171C4C5912519AD76876868A54` |
 | War Hero Pack | `F29F8510F984A05FE08728CB28611E3FFED39CE654` |
+| Made Man Pack | `A33EC174FB2BB1D942274DBC0A060F5EAD35B40554` |
 
 They already support English, German, French, Italian and Spanish.
 
@@ -104,6 +104,7 @@ For Polish, Czech and Russian languages you need to download 3 DLCs for Media ID
 - The Betrayal of Jimmy
 - Jimmy's Vendetta
 - Joe's Adventures
+- Renegade Pack
 
 Unpack them, then copy from tools `make_dlc_languages.py` and paste it next to DLCs folders. Run it and script will put files to `out` folder properly separated to expected folders, then just copy-paste those folders.
 
