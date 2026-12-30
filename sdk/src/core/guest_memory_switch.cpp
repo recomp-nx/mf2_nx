@@ -1480,7 +1480,7 @@ extern "C" void RexGmLatencyTest(void (*emit)(const char*)) {
         Shuffle(grouped);
         const double f = ChaseNs(scattered.data(), scattered.size()), n = ChaseNs(grouped.data(), grouped.size());
         EmitPair(emit, "read-only data", f, n, scattered.size(), grouped.size());
-        // ssasr-nx (2026-11-27, loads batch L24): the data and bss after it (on blocks with mf2_code_blocks_data).
+        // ssasr-nx (2026-11-27, loads batch L24): the data and bss after it.
         // The first writable region after the read-only data: the relocation part (.init_array, .data.rel.ro, .got,
         // read-only after start) can lie between them (loadsE's census race printed no line: it took that part).
         MemoryInfo rw = {};

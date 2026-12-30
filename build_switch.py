@@ -398,7 +398,7 @@ def build_codegen_tool(jobs, label='1/4 The code generator (rexglue, a PC progra
         cmd += [a for a in env.pop('REX_HOST_EXTRA', '').split(';') if a]
         run(cmd, env=env)
     env.pop('REX_HOST_EXTRA', None)
-    run(['cmake', '--build', cmake_path(HOST_BUILD), '--target', 'rexglue', '-j', str(jobs)], env=env)
+    run(['cmake', '--build', cmake_path(HOST_BUILD), '--target', 'rexglue', 'nro_pack', '-j', str(jobs)], env=env)
     path = os.path.join(HOST_BIN, 'rexglue' + EXE)
     if not os.path.isfile(path):
         fail('built, but no %s' % path)
@@ -801,6 +801,7 @@ def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, por
     want += ' ' + profile + (' ' + profile_id if profile_id else '')
     want += ' portable-fp' if portable_fp else ''  # mf2 (2026-11-01): a change reconfigures
     want += ' old-render-path' if old_render_path else ''
+    want += ' bootstrap=1'  # mf2_nx (2026-12-30)
     want += ' uam=' + uam  # mf2 (2026-11-06): the PC uam (build_host_uam), or none: a change reconfigures
     # mf2_nx (2026-12-19): the NRO's icon (app/icon/icon.png, else icon.jpg). CMake looks for it only when it
     # configures, and the icon folder is a configure dependency only when it already existed then: an icon added to a
@@ -820,6 +821,7 @@ def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, por
              '-DMF2_OLD_RENDER_PATH=' + ('ON' if old_render_path else 'OFF'),
              '-DMF2_PGO_RUN_DIR=' + pgo_sd,
              '-DMF2_UAM=' + (cmake_path(uam) if uam else ''),
+             '-DREXGLUE_NRO_PACK=' + cmake_path(os.path.join(HOST_BIN, 'nro_pack' + EXE)),  # mf2_nx (2026-12-30): the bootstrapper
              '-DREX_OUTPUT_DIR=' + cmake_path(sdk_lib)])
         os.makedirs(build, exist_ok=True)
         open(stamp, 'w').write(want + '\n')

@@ -34,19 +34,8 @@
 #include <switch.h>
 #endif
 
-// mf2 (2026-12-06, renut_nx_ultimate_base ports 373 / 387): the NRO's code, read-only data, data and bss on 2 MB
-// blocks (sdk/src/ui/switch_code_blocks.cpp). Read from mf2.toml there, before the cvars; defined here so the
-// keys are known, and the outcome logged by SwitchButtonsInit.
-REXCVAR_DEFINE_BOOL(mf2_code_blocks, true, "mf2",
-                    "The NRO's code and read-only data on a copy in line with 2 MB blocks (fewer TLB misses; about 51 MB "
-                    "of memory again). Read from mf2.toml at start: = false there turns it off")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(mf2_code_blocks_data, true, "mf2",
-                    "With mf2_code_blocks: the NRO's data and bss on 2 MB blocks too (about 18.5 MB again). "
-                    "Read from mf2.toml at start")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 #if defined(__SWITCH__)
-extern "C" const char *RexCodeBlocksStatus(void);
+extern "C" void _start(void);  // the program's first instruction
 #endif
 
 REXCVAR_DEFINE_BOOL(mf2_switch_buttons, true, "Game/Enhancements",
@@ -144,7 +133,9 @@ static void BattlePanelLayout() {
 
 void SwitchButtonsInit() {
 #if defined(__SWITCH__)
-  REXLOG_INFO("{}", RexCodeBlocksStatus());  // mf2 (2026-12-06): sdk/src/ui/switch_code_blocks.cpp
+  // mf2_nx (2026-12-30): the bootstrapper (sdk/bootstrap) puts it on a 2 MB boundary; hbloader alone does not.
+  const auto program = reinterpret_cast<uintptr_t>(&_start);
+  REXLOG_INFO("[program] at 0x{:X}, {} 2 MB boundary", program, program & 0x1FFFFF ? "not on a" : "on a");
 #endif
   ::mf2::IndirectCensusInit();  // mf2 (2026-12-06, from FNXF XIII-2): mf2_diag_indirect_census
   if (!SwitchButtonsActive())

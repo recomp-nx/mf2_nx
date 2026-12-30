@@ -136,11 +136,26 @@ function(rexglue_switch_add_nro target_name)
         COMMAND "${REXGLUE_NACPTOOL}" --create "${ARG_NAME}" "${ARG_AUTHOR}" "${ARG_VERSION}" "${_nacp}"
         COMMENT "Making ${target_name}.nacp"
         VERBATIM)
+    set(_package COMMAND "${REXGLUE_ELF2NRO}" "$<TARGET_FILE:${target_name}>"
+        "${_nro}" "--nacp=${_nacp}" "--icon=${ARG_ICON}" ${_romfs_arg})
+    # mf2_nx (2026-12-30, from fnxf_xiii_lr): REXGLUE_NRO_PACK (the PC tool nro_pack, build_switch.py): the NRO is the bootstrapper (sdk/bootstrap), the program lies
+    # packed in its romfs beside the port's own files. The bootstrapper is compiled by one command with flags of its own (none of the build's PGO or LTO).
+    if(REXGLUE_NRO_PACK AND ARG_ROMFS)
+        set(_boot_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../bootstrap")
+        list(APPEND ARG_ROMFS_DEPENDS "${_boot_dir}/bootstrap.c" "${_boot_dir}/lz4_block.h" "${_boot_dir}/nro_pack.h" "${REXGLUE_NRO_PACK}")
+        set(_package
+            COMMAND "${CMAKE_C_COMPILER}" -Os -Wall -fno-asynchronous-unwind-tables -march=armv8-a+crc -mtune=cortex-a57 -mtp=soft -ftls-model=local-exec -fPIE -D__SWITCH__
+                -ffunction-sections -fdata-sections -I "${DEVKITPRO}/libnx/include" "${_boot_dir}/bootstrap.c"
+                "-specs=${CMAKE_BINARY_DIR}/switch.specs" -Wl,--gc-sections -L "${DEVKITPRO}/libnx/lib" -lnx -o "${_dir}/bootstrap.elf"
+            COMMAND "${REXGLUE_ELF2NRO}" "$<TARGET_FILE:${target_name}>" "${_dir}/${target_name}_program.nro"
+            COMMAND "${REXGLUE_NRO_PACK}" "${_dir}/${target_name}_program.nro" "${ARG_ROMFS}/program.npk"
+            COMMAND "${REXGLUE_ELF2NRO}" "${_dir}/bootstrap.elf"
+                "${_nro}" "--nacp=${_nacp}" "--icon=${ARG_ICON}" ${_romfs_arg})
+    endif()
     add_custom_command(OUTPUT "${_nro}"
         # mf2 (2026-10-23): straight from the linked ELF. elf2nro copies only the loadable segments, so a stripped
         # copy gave the same NRO byte for byte (checked on v150) and only cost a 70 MB copy; the ELF keeps its symbols.
-        COMMAND "${REXGLUE_ELF2NRO}" "$<TARGET_FILE:${target_name}>"
-            "${_nro}" "--nacp=${_nacp}" "--icon=${ARG_ICON}" ${_romfs_arg}
+        ${_package}
         DEPENDS ${target_name} "${_nacp}" "${ARG_ICON}" ${ARG_ROMFS_DEPENDS}
         COMMENT "Packaging ${target_name}.nro"
         VERBATIM)

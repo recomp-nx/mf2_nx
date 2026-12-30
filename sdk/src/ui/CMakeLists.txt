@@ -15,7 +15,6 @@ set(REXUI_SOURCES
     windowed_app_context.cpp
     window_switch.cpp
     windowed_app_context_switch.cpp
-    switch_code_blocks.cpp  # mf2 (2026-12-06, ultimate base 373 / 387): the NRO on 2 MB blocks
 )
 
 add_library(rexui OBJECT ${REXUI_SOURCES})
