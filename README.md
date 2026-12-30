@@ -97,6 +97,7 @@ Not obligatory. Copy the extracted folder of each DLC into `/switch/mf2_nx/dlcs`
 | Renegade Pack | `61408E568A04473F48D18E5041340EF216E1ACDA54` |
 | Vegas Pack | `2FB11BBF146E8654171C4C5912519AD76876868A54` |
 | War Hero Pack | `F29F8510F984A05FE08728CB28611E3FFED39CE654` |
+| Made Man Pack | `A33EC174FB2BB1D942274DBC0A060F5EAD35B40554` |
 
 They already support English, German, French, Italian and Spanish.
 
