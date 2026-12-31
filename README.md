@@ -106,7 +106,6 @@ For Polish, Czech and Russian languages you need to download 3 DLCs for Media ID
 - The Betrayal of Jimmy
 - Jimmy's Vendetta
 - Joe's Adventures
-- Renegade Pack
 
 Unpack them, then copy from tools `make_dlc_languages.py` and paste it next to DLCs folders. Run it and script will put files to `out` folder properly separated to expected folders, then just copy-paste those folders.
 
