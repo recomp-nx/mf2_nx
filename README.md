@@ -3,6 +3,8 @@ Static Recompilation of Mafia II for Nintendo Switch. Game was tested to the beg
 
 No game files are in this repository. 
 
+## If you are using emulator, build included in zip may not work for you. Use mf2_for_emu.nro instead!
+
 If you want to contribute, you can send me `mf2_variants.txt`, `mf2_uam_paths.txt` and `pipeline_list.txt` from `mf2_nx/shaders` folder after playing some part of game, the best would be if you would send it after finishing whole game.
 
 ## Additions over the Xbox 360 release
