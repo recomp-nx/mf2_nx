@@ -159,6 +159,8 @@ struct GameGamma {
   uint32_t version = 0;
   // Render thread.
   uint32_t uploaded = 0;
+  uint32_t looked_at = 0;  // the version 'neutral' was found for
+  bool neutral = false;
   std::unique_ptr<plume::RenderTexture> texture;  // 256 x 1, RGBA32F
   std::unique_ptr<plume::RenderTextureView> view;
   uint32_t slot = kInvalidDescriptor;
@@ -180,7 +182,16 @@ void PrepareGameGammaLocked(VideoState &s) {
     ramp = g_gamma.ramp;
     version = g_gamma.version;
   }
-  if (!version || !Video::EnsureCommandListLocked())
+  if (!version)
+    return;
+  // mf2 (2027-01-01): a ramp that gives every 8-bit value back as it is: nothing to apply.
+  if (g_gamma.looked_at != version) {
+    g_gamma.looked_at = version;
+    g_gamma.neutral = true;
+    for (uint32_t i = 0; i < 768 && g_gamma.neutral; ++i)
+      g_gamma.neutral = (uint32_t(ramp[i]) * 510u + 1023u) / 2046u == (i & 255u);
+  }
+  if (g_gamma.neutral || !Video::EnsureCommandListLocked())
     return;
   // mf2_nx (2026-12-16): RGBA8, each entry the 8-bit value the back buffer gets (round(ramp x 255 / 1023)): the
   // shaders' texelFetch result is what they write to the B8G8R8A8 back buffer, and the float entry (ramp / 1023) was
